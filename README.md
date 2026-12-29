@@ -60,21 +60,22 @@ pnpm --filter @writing-desk/server start
 
 `server` 默认读取 `server/data/write.db`（测试可用 `WRITE_DB_PATH=/tmp/xzt-test.db`）；`WRITE_PORT`、`WRITE_HOST`、`WRITE_BACKUP_DIR`、`WRITE_WEB_DIR` 可覆盖。
 
-## Android 原生端（Phase 2，2026-12-29 已交付）
+## Android 原生端（Phase 2 + Material 3 Expressive 改版，2026-12-29 已交付）
 
-- **仓库位置**：`apps/android`。**包名 / applicationId**：`site.yuyu.xiezuotai`。**minSdk 26**，`compileSdk = targetSdk = 36`（Android 16；vivo X Fold3 可安装运行）。**versionName** 当前 `0.2.0`。
-- **技术栈**：Kotlin 2.1.20 + Jetpack Compose / Material 3（蓝灰配色，原创界面与书本内联图标）、Room 2.7.1（books/volumes/chapters/snapshots/settings/conflicts/outbox/meta/daily_stats）、DataStore（设备 ID/名、服务器地址、上次位置）、OkHttp 4.12（`Authorization: Basic ...`）。**不使用 WebView / Capacitor 套壳**。
+- **仓库位置**：`apps/android`。**包名 / applicationId**：`site.yuyu.xiezuotai`。**minSdk 26**，`compileSdk = targetSdk = 37`（Android 17；vivo X Fold3 可安装运行）。**versionName** 当前 `0.3.0`。
+- **技术栈**：Kotlin 2.2.20（AGP 9.1.1 内置 Kotlin）+ Jetpack Compose BOM 2026.12.00 / Material 3 **1.5.0**、Gradle 9.3.1、KSP 2.3.16、Room 2.7.1（books/volumes/chapters/snapshots/settings/conflicts/outbox/meta/daily_stats）、DataStore（设备 ID/名、服务器地址、上次位置）、OkHttp 4.12（`Authorization: Basic ...`）。**不使用 WebView / Capacitor 套壳**。
+- **Material 3 / Material You（W339 改版）**：全量使用 `MaterialTheme.colorScheme`、`typography`、`shapes` 设计令牌，无硬编码字号/颜色/圆角；`MaterialExpressiveTheme` + `MotionScheme.expressive()` 弹簧动效；Android 12+ 默认跟随系统壁纸动态取色（`dynamicLightColorScheme` / `dynamicDarkColorScheme`），旧系统或关闭开关时使用打磨过的 fallback palette（日间墨蓝 / 夜间蓝灰 / 护眼鼠尾草绿）；设置页提供「跟随系统配色」开关（默认开），保留日间/夜间/护眼切换。界面组件使用 Large/Medium/TopAppBar、ExtendedFloatingActionButton、ElevatedCard、ListItem、SegmentedButton、Switch、Slider、FilterChip/AssistChip、Snackbar、ModalBottomSheet、AlertDialog、HorizontalFloatingToolbar 等；页面切换 `AnimatedContent` shared-axis、列表 `animateItem`、按压缩放、预测性返回、底部悬浮工具栏带描边+渐变；尊重系统动画时长缩放，编辑区打字不播放动画。
 - **编辑器**：Compose `BasicTextField` + `TextFieldValue`，IME composition 期间不回写/不重置选区；800ms 防抖自动保存 + 切后台（`onStop`）即时落盘；自建 100 步撤销/重做栈；查找替换高亮与下一处/替换/全部替换；一键排版预览（先落 `beforeFormat` 快照，可撤销）；快捷标点/角色名插入光标处；首行缩进为编辑态视觉前缀，不改正文。
 - **功能**：书架/卷/章/大纲增删改、上下移动、跨卷移动、软删除与回收站恢复；自动快照（每章最近 100 条、manual 不删）、恢复前快照、快照查看/恢复；字数（本章/全书正文/大纲）/今日新增/码字速度（口径同 Web/服务端）；主题/字体/字号/行距/段距/首行缩进；离线 TXT 本地生成（保存到本机或分享，SAF + FileProvider）；DOCX/PDF 与全量备份走服务端 API；备份 ZIP 导入；同步 outbox / revision / baseRevision / deviceId / 墓碑 / 冲突保留双份与三选（keep_both / use_copy / keep_server），离线可写、前台联网自动同步+手动同步。
 - **认证**：只用站点现有 nginx basic auth 一层，不新增第二层令牌/Cookie。设置页填写站点账号密码，使用 **Android Keystore AES-GCM** 加密后仅存本机私有 SharedPreferences 密文；日志与错误信息不打印账号、密码、请求头或正文；可一键清除凭据。
 - **权限清单**：`android.permission.INTERNET`；另有 AndroidX 自动合入的 `site.yuyu.xiezuotai.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION`（签名级自定义权限，用于 AndroidX 内部 receiver），无存储/位置/通讯录等危险权限。
 - **CI 与出包**：
-  - `.github/workflows/android-ci.yml`：push/PR 运行 `:app:testDebugUnitTest`、`:app:lintDebug`、`:app:assembleDebug`。
+  - `.github/workflows/android-ci.yml`：push/PR 运行 `:app:testDebugUnitTest`（含 5 条文本逻辑单测 + 11 张 Roborazzi JVM 截图，上传 `writing-desk-screenshots` 产物）、`:app:lintDebug`、`:app:assembleDebug`。
   - `.github/workflows/android-release.yml`：tag `android-v*` 或手动触发（`workflow_dispatch`）；`versionName` 取输入或 tag，`versionCode = 10000 + run_number × 100 + run_attempt`（本次 10101，**严格递增、可覆盖安装**）；PKCS12 签名 keystore 由 repo secrets 注入（`ANDROID_KEYSTORE_BASE64`、`ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_PASSWORD`、`ANDROID_KEY_ALIAS`），keystore 与密码**不在仓库**；`apksigner verify` 与 `aapt2` 权限检查通过后发布到 GitHub Release。
   - 本地/CI 构建命令：`cd apps/android && gradle :app:assembleDebug`；release 需 env `ANDROID_KEYSTORE_PATH` 等（`gradle :app:assembleRelease -PversionCode=... -PversionName=...`）。
-- **已发布**：Release tag `android-v0.2.0`（prerelease）<https://github.com/Aaron-maxx/writing-desk/releases/tag/android-v0.2.0>；APK 文件名 `writing-desk-0.2.0-10101.apk`，大小 **1,588,210 bytes**，sha256 **`727cab5d1312133bafa686434336200b5205a7f0a8c94d64fd89c3c9a3d4783d`**；签名方案 APK v2 验证通过，`package: site.yuyu.xiezuotai versionCode=10101 versionName=0.2.0`。
-- **下载**：Release 直链（国内可加镜像前缀）：`https://github.com/Aaron-maxx/writing-desk/releases/download/android-v0.2.0/writing-desk-0.2.0-10101.apk`；实测可用镜像 `https://gh-proxy.com/` + 直链、`https://ghproxy.net/` + 直链（`ghfast.top` 实测不可用）。
-- **验收限制**：本机无真机/模拟器/Android SDK，因此「安装启动、冷启动 <1.5s、真实中文 IME、切后台/杀进程恢复、与 Web 双端同步冲突、TXT 分享到其他 App」需主人在 vivo X Fold3 真机按 Phase 2 报告的真机验收步骤确认；本环境已完成编译、Lint、JVM 单测（F2/F3/F4 文本逻辑 5 条）、Release 构建与签名/Manifest 校验。
+- **已发布**：Release tag `android-v0.3.0`（prerelease）<https://github.com/Aaron-maxx/writing-desk/releases/tag/android-v0.3.0>；APK 文件名 `writing-desk-0.3.0-10201.apk`，大小 **2,046,386 bytes**，sha256 **`efbffb12b62a1ef83404970fa544da7f1b645fd6a78d6239231279d9347b517f`**；签名方案 APK v2 验证通过（沿用 `WritingDesk Release` keystore），`package: site.yuyu.xiezuotai versionCode=10201 versionName=0.3.0`，targetSdk 37，权限仍只有 `INTERNET` + AndroidX 签名级自定义权限；GitHub Release asset digest 与本地 sha256 一致。
+- **下载**：Release 直链（国内可加镜像前缀）：`https://github.com/Aaron-maxx/writing-desk/releases/download/android-v0.3.0/writing-desk-0.3.0-10201.apk`；实测可用镜像 `https://gh-proxy.com/` + 直链、`https://ghproxy.net/` + 直链（均返回 206/1024 字节；`ghfast.top` 实测 DNS 解析失败）。
+- **验收限制**：本机无真机/模拟器/Android SDK，因此「安装启动、冷启动 <1.5s、真实中文 IME、切后台/杀进程恢复、与 Web 双端同步冲突、TXT 分享到其他 App、动态取色实际生效、动效手感」需主人在 vivo X Fold3 真机按 W339 报告的真机验收重点确认；本环境已完成编译、Lint、JVM 单测（F2/F3/F4 文本逻辑 5 条）、11 张 Roborazzi 截图、Release 构建与签名/Manifest 校验。
 
 ### 验收黄金夹具
 
@@ -180,11 +181,13 @@ systemctl start write-backup.service
 
 ## Android 实现说明与已知限制
 
-- 架构：`data/`（Room 实体/DAO/数据库、DataStore、Keystore 凭据、`WritingRepository` 负责 outbox 推送/拉取/epoch 重拉/墓碑恢复/快照/导出备份）、`domain/`（与 Web/服务端一致的字数、排版、`txt-v1` 导出、时间工具）、`net/`（OkHttp + basic auth，401 统一提示，不打印凭据）、`ui/`（Bookshelf/Book/Editor/Settings/Conflicts/ExportBackup + 主题）。
+- 架构：`data/`（Room 实体/DAO/数据库、DataStore、Keystore 凭据、`WritingRepository` 负责 outbox 推送/拉取/epoch 重拉/墓碑恢复/快照/导出备份）、`domain/`（与 Web/服务端一致的字数、排版、`txt-v1` 导出、时间工具）、`net/`（OkHttp + basic auth，401 统一提示，不打印凭据）、`ui/`（Bookshelf/Book/Editor/Settings/Conflicts/ExportBackup + Theme/Motion/Components）。
+- Material 3 / 动效（W339）：`Theme.kt` 提供墨蓝/夜间/鼠尾草绿三套 fallback color role 与动态取色；`Motion.kt` 封装共享轴转场、按压缩放、淡入淡出（基于 `MaterialTheme.motionScheme` 的 fastSpatial/fastEffects 弹簧）；`AppRoot` 用 `AnimatedContent` + `PredictiveBackHandler`；各个列表用 `animateItem`；编辑页底栏为带描边+渐变的 `HorizontalFloatingToolbar`，快捷栏可折叠，搜索/历史版本/排版预览为 `ModalBottomSheet`；首屏加载、空态、同步状态均为 M3 风格。
+- 截图测试：`app/src/test/.../ScreenshotTest.kt` 用 Roborazzi 1.84 + Robolectric 4.18.1（NATIVE 图形、sdk 35）在 JVM 渲染 11 张 PNG：书架浅/深/空、书籍详情、编辑器浅/深（含快捷键栏）、历史版本、设置（含动态取色开关与主题）、冲突处理、导出/备份、同步状态。测试数据全部为假数据，不接真实账号；CI 产物名 `writing-desk-screenshots`。
 - 编辑器：`BasicTextField` 不拦截 IME composition；`onValueChange` 只更新本地 `TextFieldValue`，文本变化才触发 800ms 防抖写库；`onStop`/`onDispose`/返回时在 ViewModel scope 落盘；同步前先 flush；外部拉取的新内容仅在无未保存输入且无 outbox 时刷新编辑器，避免覆盖草稿。
 - 冲突：客户端推送 stale `baseRevision` 时，服务端保留主章节并生成「冲突副本」章节与 conflict 记录；客户端接收 current/copy 并入库；冲突页可查看两版并选择三种处理。**不静默覆盖、不永久删除任何一版文字**。
 - 回收站：删除=墓碑；未同步过的本地新记录直接清除；恢复用当前 `baseRevision` upsert。服务端 `sync.js` 在本轮同步修复：章节/卷/书 `upsert` 匹配 revision 时清除 `deleted_at`（新增 `server/test/restore.test.js` 覆盖）。
-- 已知差异（P1/后续）：历史版本对比（diff）未做（仅有预览/恢复）；WorkManager 后台同步未做；段间距在 Android 编辑态为近似显示（`lineHeight + 0.5×paragraphSpacing`）；PDF/DOCX 不在本地生成；导出/备份与冲突处理需要联网；同步队列在 App 进程存活时自动重试。
+- 已知差异（P1/后续）：历史版本对比（diff）未做（仅有预览/恢复）；WorkManager 后台同步未做；段间距在 Android 编辑态为近似显示（`lineHeight + 0.5×paragraphSpacing`）；PDF/DOCX 不在本地生成；导出/备份与冲突处理需要联网；同步队列在 App 进程存活时自动重试。Android 共享元素转场 API 在 Compose 1.13.1 仍为实验性，未接入，改用 `AnimatedContent` shared-axis；动态取色只作用于日间/夜间，护眼模式固定绿色纸面；冲突三选按钮因窄屏文字会被截断，采用纵向全宽按钮。
 - 签名密钥：本机备份在 `/root/backups/android-signing-20261229-214936/`（0700/0600，含 README 与回滚说明），未入库；丢失将无法覆盖升级已安装 App，请主人离线妥善保管。
 
 ## 许可与字体
