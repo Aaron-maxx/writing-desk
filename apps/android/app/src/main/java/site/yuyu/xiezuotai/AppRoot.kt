@@ -1,6 +1,6 @@
 package site.yuyu.xiezuotai
 
-import android.app.Activity
+import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.layout.fillMaxSize
@@ -19,7 +19,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
 import kotlinx.coroutines.CancellationException
@@ -53,7 +52,7 @@ fun AppRoot(vm: AppViewModel) {
     var backProgress by remember { mutableFloatStateOf(0f) }
     val messenger = rememberMessenger()
     val view = LocalView.current
-    val activity = LocalContext.current as? Activity
+    val activity = LocalActivity.current
     val dark = settings.theme == "night"
     SideEffect {
         if (activity != null) {

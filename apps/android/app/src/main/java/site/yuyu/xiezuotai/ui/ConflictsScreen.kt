@@ -19,14 +19,14 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Cloud
-import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.SyncProblem
-import androidx.compose.material3.ButtonGroup
+import androidx.compose.material3.Button
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHostState
@@ -223,32 +223,22 @@ private fun ConflictCard(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Spacer(Modifier.size(12.dp))
-            ButtonGroup(
-                modifier = Modifier.fillMaxWidth(),
-                overflowIndicator = { state ->
-                    IconButton(onClick = { state.show() }) {
-                        Icon(Icons.Filled.MoreHoriz, contentDescription = "更多处理方式")
-                    }
-                },
-            ) {
-                clickableItem(
-                    onClick = { onResolve("keep_both") },
-                    label = "保留两份",
-                    icon = { Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                    weight = 1f,
-                )
-                clickableItem(
-                    onClick = { onResolve("use_copy") },
-                    label = "用副本覆盖",
-                    icon = { Icon(Icons.Filled.Restore, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                    weight = 1f,
-                )
-                clickableItem(
-                    onClick = { onResolve("keep_server") },
-                    label = "以云端为准",
-                    icon = { Icon(Icons.Filled.Cloud, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                    weight = 1f,
-                )
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = { onResolve("keep_both") }, modifier = Modifier.fillMaxWidth()) {
+                    Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.size(8.dp))
+                    Text("保留两份（推荐）")
+                }
+                OutlinedButton(onClick = { onResolve("use_copy") }, modifier = Modifier.fillMaxWidth()) {
+                    Icon(Icons.Filled.Restore, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.size(8.dp))
+                    Text("用副本覆盖正文")
+                }
+                OutlinedButton(onClick = { onResolve("keep_server") }, modifier = Modifier.fillMaxWidth()) {
+                    Icon(Icons.Filled.Cloud, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.size(8.dp))
+                    Text("以云端为准")
+                }
             }
         }
     }
