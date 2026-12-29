@@ -9,6 +9,8 @@ val DEFAULT_PUNCTUATION = listOf("，", "。", "！", "？", "；", "：", "“"
 
 data class AppSettings(
     val theme: String = "day",
+    // Android 12+ 跟随系统壁纸取色（Material You）；关闭或旧系统时用应用内 fallback palette
+    val dynamicColor: Boolean = true,
     val fontFamily: String = "sans",
     val fontSize: Int = 18,
     val lineHeight: Float = 1.8f,
@@ -23,6 +25,7 @@ data class AppSettings(
 
 fun defaultSettingJson(key: String): String = when (key) {
     "editor.theme" -> JSONObject.quote("day")
+    "theme.dynamicColor" -> "true"
     "editor.fontFamily" -> JSONObject.quote("sans")
     "editor.fontSize" -> "18"
     "editor.lineHeight" -> "1.8"
@@ -42,7 +45,7 @@ fun defaultSettingJson(key: String): String = when (key) {
 }
 
 val DEFAULT_SETTING_KEYS = listOf(
-    "editor.theme", "editor.fontFamily", "editor.fontSize", "editor.lineHeight",
+    "editor.theme", "theme.dynamicColor", "editor.fontFamily", "editor.fontSize", "editor.lineHeight",
     "editor.paragraphSpacing", "editor.firstLineIndent", "editor.pageWidth",
     "shortcut.punctuation", "shortcut.names", "shortcut.visible", "export.options",
 )
@@ -69,6 +72,7 @@ fun parseSettings(rows: List<SettingEntity>): AppSettings {
         val value = jsonValue(row.valueJson)
         s = when (row.key) {
             "editor.theme" -> s.copy(theme = value as? String ?: s.theme)
+            "theme.dynamicColor" -> s.copy(dynamicColor = value as? Boolean ?: s.dynamicColor)
             "editor.fontFamily" -> s.copy(fontFamily = value as? String ?: s.fontFamily)
             "editor.fontSize" -> s.copy(fontSize = ((value as? Number)?.toInt() ?: s.fontSize).coerceIn(16, 28))
             "editor.lineHeight" -> s.copy(lineHeight = ((value as? Number)?.toFloat() ?: s.lineHeight).coerceIn(1.4f, 2.2f))

@@ -19,6 +19,12 @@ jobs:
       - name: Unit tests
         working-directory: apps/android
         run: gradle :app:testDebugUnitTest --no-daemon
+      - name: Upload Compose screenshots (Roborazzi JVM)
+        uses: actions/upload-artifact@v4
+        with:
+          name: writing-desk-screenshots
+          path: apps/android/app/build/screenshots/*.png
+          if-no-files-found: error
       - name: Android lint
         working-directory: apps/android
         run: gradle :app:lintDebug --no-daemon

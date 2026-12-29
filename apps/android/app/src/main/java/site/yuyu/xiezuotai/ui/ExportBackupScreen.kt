@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalMaterial3Api::class)
+
 package site.yuyu.xiezuotai.ui
 
 import android.app.Activity
@@ -5,21 +7,40 @@ import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.material3.Card
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Article
+import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.FileDownload
+import androidx.compose.material.icons.filled.FileUpload
+import androidx.compose.material.icons.filled.PictureAsPdf
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material3.Button
+import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -27,32 +48,61 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import site.yuyu.xiezuotai.AppViewModel
+import site.yuyu.xiezuotai.SyncUiState
+import site.yuyu.xiezuotai.data.BookEntity
 import site.yuyu.xiezuotai.domain.safeFilename
 import site.yuyu.xiezuotai.domain.stampNow
 import java.io.File
 
 private data class PendingSave(val filename: String, val mime: String, val bytes: ByteArray)
 
-@OptIn(ExperimentalMaterial3Api::class)
+data class ExportCallbacks(
+    val onBack: () -> Unit = {},
+    val onSync: () -> Unit = {},
+    val onSaveTxt: () -> Unit = {},
+    val onShareTxt: () -> Unit = {},
+    val onSaveDocx: () -> Unit = {},
+    val onShareDocx: () -> Unit = {},
+    val onSavePdf: () -> Unit = {},
+    val onSharePdf: () -> Unit = {},
+    val onSaveBackup: () -> Unit = {},
+    val onShareBackup: () -> Unit = {},
+    val onImportBackup: () -> Unit = {},
+)
+
 @Composable
-fun ExportBackupScreen(vm: AppViewModel, bookId: String, onBack: () -> Unit) {
+fun ExportBackupScreen(
+    vm: AppViewModel,
+    messenger: Messenger,
+    bookId: String,
+    onBack: () -> Unit,
+) {
     val books by vm.books.collectAsState()
     val book = books.firstOrNull { it.id == bookId }
+    val sync by vm.syncState.collectAsState()
+    val pending by vm.pendingCount.collectAsState()
+    val hasCreds by vm.hasCredentials.collectAsState()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var message by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     var pendingSave by remember { mutableStateOf<PendingSave?>(null) }
+
+    if (book == null) {
+        MissingExportScreen(onBack = onBack)
+        return
+    }
+
+    fun notify(text: String) = messenger.show(text)
 
     val saveLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val payload = pendingSave
@@ -65,9 +115,9 @@ fun ExportBackupScreen(vm: AppViewModel, bookId: String, onBack: () -> Unit) {
                         context.contentResolver.openOutputStream(uri)?.use { it.write(payload.bytes) }
                             ?: throw IllegalStateException("无法写入所选文件")
                     }
-                    message = "已保存到本机：${payload.filename}"
+                    notify("已保存到本机：${payload.filename}")
                 } catch (e: Exception) {
-                    message = "保存失败：${e.message ?: "未知错误"}"
+                    notify("保存失败：${e.message ?: "未知错误"}")
                 }
             }
         }
@@ -83,9 +133,9 @@ fun ExportBackupScreen(vm: AppViewModel, bookId: String, onBack: () -> Unit) {
                     }
                     if (bytes.isEmpty()) throw IllegalStateException("所选文件为空")
                     val summary = vm.importBackup(bytes, uri.lastPathSegment ?: "backup.zip")
-                    message = summary + "。正在同步云端数据…"
+                    notify("$summary。正在同步云端数据…")
                 } catch (e: Exception) {
-                    message = "导入失败：${e.message ?: "未知错误"}"
+                    notify("导入失败：${e.message ?: "未知错误"}")
                 } finally {
                     busy = false
                 }
@@ -117,7 +167,7 @@ fun ExportBackupScreen(vm: AppViewModel, bookId: String, onBack: () -> Unit) {
             }
             context.startActivity(Intent.createChooser(intent, "分享 ${file.name}"))
         } catch (e: Exception) {
-            message = "分享失败：${e.message ?: "未知错误"}"
+            notify("分享失败：${e.message ?: "未知错误"}")
         }
     }
 
@@ -134,135 +184,308 @@ fun ExportBackupScreen(vm: AppViewModel, bookId: String, onBack: () -> Unit) {
                 val filename = if (res.filename == "download.bin") "export.$format" else res.filename
                 if (saveToLocal) launchSave(filename, mime, res.bytes) else shareBytes(filename, mime, res.bytes)
             } catch (e: Exception) {
-                message = "导出失败：${e.message ?: "未知错误"}"
+                notify("导出失败：${e.message ?: "未知错误"}")
             } finally {
                 busy = false
             }
         }
     }
 
-    if (book == null) {
-        Column(Modifier.padding(24.dp)) {
-            TextButton(onClick = onBack) { Text("返回") }
-            Text("作品不存在或已删除。")
+    fun exportTxt(share: Boolean) {
+        scope.launch {
+            busy = true
+            try {
+                val txt = vm.buildLocalTxt(bookId) ?: throw IllegalStateException("作品不存在")
+                val name = safeFilename(book.title) + "_TXT_" + stampNow() + ".txt"
+                val bytes = txt.toByteArray(Charsets.UTF_8)
+                if (share) shareBytes(name, "text/plain", bytes) else launchSave(name, "text/plain", bytes)
+            } catch (e: Exception) {
+                notify("导出失败：${e.message ?: "未知错误"}")
+            } finally {
+                busy = false
+            }
         }
-        return
     }
 
+    fun exportBackup(share: Boolean) {
+        scope.launch {
+            busy = true
+            try {
+                val res = vm.fetchBackupExport()
+                if (share) shareBytes(res.filename, "application/zip", res.bytes) else launchSave(res.filename, "application/zip", res.bytes)
+            } catch (e: Exception) {
+                notify("备份导出失败：${e.message ?: "未知错误"}")
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    ExportContent(
+        book = book,
+        busy = busy,
+        sync = sync,
+        pending = pending,
+        hasCredentials = hasCreds,
+        snackbarHostState = messenger.hostState,
+        callbacks = ExportCallbacks(
+            onBack = { vm.flushEditorAsync(); onBack() },
+            onSync = { vm.syncNow(manual = true) },
+            onSaveTxt = { exportTxt(false) },
+            onShareTxt = { exportTxt(true) },
+            onSaveDocx = { exportServer("docx", true) },
+            onShareDocx = { exportServer("docx", false) },
+            onSavePdf = { exportServer("pdf", true) },
+            onSharePdf = { exportServer("pdf", false) },
+            onSaveBackup = { exportBackup(false) },
+            onShareBackup = { exportBackup(true) },
+            onImportBackup = { openLauncher.launch(arrayOf("application/zip", "application/octet-stream", "*/*")) },
+        ),
+    )
+}
+
+@Composable
+private fun MissingExportScreen(onBack: () -> Unit) {
     Scaffold(
         topBar = {
             TopAppBar(
                 title = { Text("导出与备份") },
-                navigationIcon = { TextButton(onClick = onBack) { Text("返回") } },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
+                    }
+                },
             )
         },
     ) { padding ->
-        LazyColumn(
-            modifier = Modifier.padding(padding).fillMaxSize(),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            item { Text("作品：${book.title}", fontWeight = FontWeight.SemiBold) }
-            item {
-                Card(Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(16.dp)) {
-                        Text("TXT（离线可导出）", fontWeight = FontWeight.SemiBold)
-                        Text("用当前「导出默认选项」，在手机本地生成 txt-v1 文本，逐字节与网页/服务端一致；可保存到本机或分享出去。", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 6.dp))
-                        Column {
-                            TextButton(enabled = !busy, onClick = {
-                                scope.launch {
-                                    busy = true
-                                    try {
-                                        val txt = vm.buildLocalTxt(bookId) ?: throw IllegalStateException("作品不存在")
-                                        val name = safeFilename(book.title) + "_TXT_" + stampNow() + ".txt"
-                                        launchSave(name, "text/plain", txt.toByteArray(Charsets.UTF_8))
-                                    } catch (e: Exception) {
-                                        message = "导出失败：${e.message ?: "未知错误"}"
-                                    } finally {
-                                        busy = false
-                                    }
-                                }
-                            }) { Text("保存 TXT 到本机") }
-                            TextButton(enabled = !busy, onClick = {
-                                scope.launch {
-                                    busy = true
-                                    try {
-                                        val txt = vm.buildLocalTxt(bookId) ?: throw IllegalStateException("作品不存在")
-                                        val name = safeFilename(book.title) + "_TXT_" + stampNow() + ".txt"
-                                        shareBytes(name, "text/plain", txt.toByteArray(Charsets.UTF_8))
-                                    } catch (e: Exception) {
-                                        message = "导出失败：${e.message ?: "未知错误"}"
-                                    } finally {
-                                        busy = false
-                                    }
-                                }
-                            }) { Text("分享 TXT") }
-                        }
+        Column(Modifier.padding(padding).fillMaxSize()) {
+            EmptyState(
+                icon = Icons.Filled.Description,
+                title = "作品不存在或已删除",
+                message = "无法为已删除的作品导出文件。",
+                actionLabel = "返回",
+                onAction = onBack,
+            )
+        }
+    }
+}
+
+/**
+ * 纯展示的导出与备份页（截图测试直接渲染）。
+ */
+@Composable
+fun ExportContent(
+    book: BookEntity,
+    busy: Boolean,
+    sync: SyncUiState,
+    pending: Int,
+    hasCredentials: Boolean,
+    snackbarHostState: SnackbarHostState,
+    callbacks: ExportCallbacks,
+) {
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("导出与备份", style = MaterialTheme.typography.titleLarge) },
+                navigationIcon = {
+                    IconButton(onClick = callbacks.onBack) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
                     }
-                }
-            }
-            item {
-                Card(Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(16.dp)) {
-                        Text("DOCX / PDF（需联网，由服务端生成）", fontWeight = FontWeight.SemiBold)
-                        Text("服务端用同一套导出选项生成，保留原排版；下载后可保存到本机或用其他 App 打开。", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 6.dp))
-                        Row {
-                            TextButton(enabled = !busy, onClick = { exportServer("docx", true) }) { Text("保存 DOCX") }
-                            TextButton(enabled = !busy, onClick = { exportServer("docx", false) }) { Text("分享 DOCX") }
-                        }
-                        Row {
-                            TextButton(enabled = !busy, onClick = { exportServer("pdf", true) }) { Text("保存 PDF") }
-                            TextButton(enabled = !busy, onClick = { exportServer("pdf", false) }) { Text("分享 PDF") }
-                        }
-                    }
-                }
-            }
-            item {
-                Card(Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(16.dp)) {
-                        Text("全量备份（服务端）", fontWeight = FontWeight.SemiBold)
-                        Text("导出包含书/卷/章/快照/设置的全量 ZIP；导入前服务端会自动备份当前库，导入后换 epoch 并全量重拉。", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 6.dp))
-                        TextButton(enabled = !busy, onClick = {
-                            scope.launch {
-                                busy = true
-                                try {
-                                    val res = vm.fetchBackupExport()
-                                    launchSave(res.filename, "application/zip", res.bytes)
-                                } catch (e: Exception) {
-                                    message = "备份导出失败：${e.message ?: "未知错误"}"
-                                } finally {
-                                    busy = false
-                                }
-                            }
-                        }) { Text("导出全量备份 ZIP") }
-                        TextButton(enabled = !busy, onClick = {
-                            scope.launch {
-                                busy = true
-                                try {
-                                    val res = vm.fetchBackupExport()
-                                    shareBytes(res.filename, "application/zip", res.bytes)
-                                } catch (e: Exception) {
-                                    message = "备份导出失败：${e.message ?: "未知错误"}"
-                                } finally {
-                                    busy = false
-                                }
-                            }
-                        }) { Text("分享全量备份 ZIP") }
-                        TextButton(enabled = !busy, onClick = { openLauncher.launch(arrayOf("application/zip", "application/octet-stream", "*/*")) }) {
-                            Text("选择 ZIP 导入备份")
-                        }
-                        if (busy) Text("处理中…", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                }
-            }
-            item {
-                Text(
-                    "提示：离线时只能导出 TXT；DOCX/PDF 与备份需要联网并已在设置里填好站点账号密码。密码不会出现在导出文件或日志里。",
-                    fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.surface,
+                    scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+                ),
+            )
+        },
+        snackbarHost = { WritingSnackbarHost(snackbarHostState) },
+    ) { padding ->
+        Column(Modifier.padding(padding).fillMaxSize()) {
+            SyncStatusBar(sync = sync, pending = pending, hasCredentials = hasCredentials, onSync = callbacks.onSync)
+            AnimatedVisibility(visible = busy) {
+                LinearProgressIndicator(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                    color = MaterialTheme.colorScheme.primary,
                 )
+            }
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 32.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                item(key = "title") {
+                    Column(Modifier.padding(horizontal = 4.dp, vertical = 4.dp)) {
+                        Text("作品", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(
+                            book.title.ifBlank { "未命名作品" },
+                            style = MaterialTheme.typography.headlineSmall,
+                            maxLines = 2,
+                        )
+                    }
+                }
+                item(key = "txt") {
+                    ExportSectionCard(
+                        icon = Icons.Filled.Description,
+                        title = "TXT（离线可导出）",
+                        description = "用当前「导出默认选项」在手机本地生成 txt-v1 文本，逐字节与网页/服务端一致；可保存到本机或分享出去。",
+                    ) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                            FilledTonalButton(
+                                onClick = callbacks.onSaveTxt,
+                                enabled = !busy,
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Icon(Icons.Filled.FileDownload, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.size(8.dp))
+                                Text("保存", maxLines = 1)
+                            }
+                            OutlinedButton(
+                                onClick = callbacks.onShareTxt,
+                                enabled = !busy,
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.size(8.dp))
+                                Text("分享", maxLines = 1)
+                            }
+                        }
+                    }
+                }
+                item(key = "server") {
+                    ExportSectionCard(
+                        icon = Icons.Filled.PictureAsPdf,
+                        title = "DOCX / PDF（需联网，由服务端生成）",
+                        description = "服务端用同一套导出选项生成，保留原排版；下载后可保存到本机或用其他 App 打开。",
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            ExportButtonRow(
+                                title = "DOCX",
+                                icon = Icons.Filled.Article,
+                                onSave = callbacks.onSaveDocx,
+                                onShare = callbacks.onShareDocx,
+                                enabled = !busy,
+                            )
+                            ExportButtonRow(
+                                title = "PDF",
+                                icon = Icons.Filled.PictureAsPdf,
+                                onSave = callbacks.onSavePdf,
+                                onShare = callbacks.onSharePdf,
+                                enabled = !busy,
+                            )
+                        }
+                    }
+                }
+                item(key = "backup") {
+                    ExportSectionCard(
+                        icon = Icons.Filled.FileUpload,
+                        title = "全量备份（服务端）",
+                        description = "导出包含书/卷/章/快照/设置的全量 ZIP；导入前服务端会自动备份当前库，导入后换 epoch 并全量重拉。",
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                                FilledTonalButton(
+                                    onClick = callbacks.onSaveBackup,
+                                    enabled = !busy,
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    Icon(Icons.Filled.FileDownload, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.size(8.dp))
+                                    Text("导出备份", maxLines = 1)
+                                }
+                                OutlinedButton(
+                                    onClick = callbacks.onShareBackup,
+                                    enabled = !busy,
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.size(8.dp))
+                                    Text("分享备份", maxLines = 1)
+                                }
+                            }
+                            Button(
+                                onClick = callbacks.onImportBackup,
+                                enabled = !busy,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Icon(Icons.Filled.FileUpload, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.size(8.dp))
+                                Text("选择 ZIP 导入备份")
+                            }
+                        }
+                    }
+                }
+                item(key = "note") {
+                    Text(
+                        "提示：离线时只能导出 TXT；DOCX/PDF 与备份需要联网并已在设置里填好站点账号密码。密码不会出现在导出文件或日志里。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
+                    )
+                }
             }
         }
     }
+}
 
-    message?.let { MessageDialog(title = "导出与备份", message = it, onDismiss = { message = null }) }
+@Composable
+private fun ExportSectionCard(
+    icon: ImageVector,
+    title: String,
+    description: String,
+    content: @Composable () -> Unit,
+) {
+    ElevatedCard(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(20.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Surface(
+                    shape = MaterialTheme.shapes.medium,
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                ) {
+                    Icon(icon, contentDescription = null, modifier = Modifier.padding(8.dp).size(20.dp))
+                }
+                Spacer(Modifier.size(12.dp))
+                Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+            }
+            Spacer(Modifier.size(10.dp))
+            Text(
+                description,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.size(14.dp))
+            content()
+        }
+    }
+}
+
+@Composable
+private fun ExportButtonRow(
+    title: String,
+    icon: ImageVector,
+    onSave: () -> Unit,
+    onShare: () -> Unit,
+    enabled: Boolean,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+            Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+            Spacer(Modifier.size(8.dp))
+            Text(title, style = MaterialTheme.typography.labelLarge)
+        }
+        FilledTonalButton(onClick = onSave, enabled = enabled) {
+            Icon(Icons.Filled.FileDownload, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.size(6.dp))
+            Text("保存")
+        }
+        OutlinedButton(onClick = onShare, enabled = enabled) {
+            Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.size(6.dp))
+            Text("分享")
+        }
+    }
 }

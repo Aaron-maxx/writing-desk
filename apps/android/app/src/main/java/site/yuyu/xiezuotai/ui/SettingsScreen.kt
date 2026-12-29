@@ -1,63 +1,176 @@
+@file:OptIn(ExperimentalMaterial3Api::class)
+
 package site.yuyu.xiezuotai.ui
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Cloud
+import androidx.compose.material.icons.filled.FileUpload
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Save
+import androidx.compose.material.icons.filled.TextFields
+import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.Checkbox
+import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 import site.yuyu.xiezuotai.AppViewModel
 import site.yuyu.xiezuotai.BuildConfig
+import site.yuyu.xiezuotai.SyncUiState
+import site.yuyu.xiezuotai.data.AppSettings
 import site.yuyu.xiezuotai.domain.ExportOptions
+import java.util.Locale
 import kotlin.math.roundToInt
 
-@OptIn(ExperimentalMaterial3Api::class)
+/**
+ * 设置页回调集合。
+ */
+data class SettingsCallbacks(
+    val onBack: () -> Unit = {},
+    val onSync: () -> Unit = {},
+    val onUpdateSetting: (String, Any?) -> Unit = { _, _ -> },
+    val onUpdateExportOptions: (ExportOptions) -> Unit = {},
+    val onSaveShortcuts: (List<String>, List<String>) -> Unit = { _, _ -> },
+    val onSaveCredentials: (String, String, String) -> Unit = { _, _, _ -> },
+    val onClearCredentials: () -> Unit = {},
+    val onSaveDeviceName: (String) -> Unit = {},
+)
+
 @Composable
-fun SettingsScreen(vm: AppViewModel, onBack: () -> Unit) {
+fun SettingsScreen(
+    vm: AppViewModel,
+    messenger: Messenger,
+    onBack: () -> Unit,
+) {
     val settings by vm.settings.collectAsState()
     val serverUrl by vm.serverUrl.collectAsState()
     val deviceNameSaved by vm.deviceName.collectAsState()
     val hasCreds by vm.hasCredentials.collectAsState()
+    val sync by vm.syncState.collectAsState()
+    val pending by vm.pendingCount.collectAsState()
     val scope = rememberCoroutineScope()
 
+    SettingsContent(
+        settings = settings,
+        serverUrl = serverUrl,
+        deviceNameSaved = deviceNameSaved,
+        hasCredentials = hasCreds,
+        sync = sync,
+        pending = pending,
+        snackbarHostState = messenger.hostState,
+        callbacks = SettingsCallbacks(
+            onBack = { vm.flushEditorAsync(); onBack() },
+            onSync = { vm.syncNow(manual = true) },
+            onUpdateSetting = { key, value -> scope.launch { vm.updateSetting(key, value) } },
+            onUpdateExportOptions = { neo ->
+                scope.launch {
+                    vm.updateSetting(
+                        "export.options",
+                        JSONObject()
+                            .put("includeOutline", neo.includeOutline)
+                            .put("includeBookHeader", neo.includeBookHeader)
+                            .put("includeVolumeTitles", neo.includeVolumeTitles)
+                            .put("includeChapterTitles", neo.includeChapterTitles),
+                    )
+                }
+            },
+            onSaveShortcuts = { punct, names ->
+                scope.launch {
+                    vm.updateSetting("shortcut.punctuation", punct)
+                    vm.updateSetting("shortcut.names", names)
+                    messenger.show("快捷键栏已保存。")
+                }
+            },
+            onSaveCredentials = { url, user, pass ->
+                scope.launch {
+                    try {
+                        vm.saveCredentials(url, user, pass)
+                        messenger.show("账号密码已加密保存。点「同步」把云端数据拉下来。")
+                    } catch (e: Exception) {
+                        messenger.show(e.message ?: "保存失败")
+                    }
+                }
+            },
+            onClearCredentials = {
+                scope.launch {
+                    vm.clearCredentials()
+                    messenger.show("已清除本机保存的账号密码。")
+                }
+            },
+            onSaveDeviceName = { name ->
+                scope.launch {
+                    vm.saveDeviceName(name)
+                    messenger.show("设备名已保存。")
+                }
+            },
+        ),
+    )
+}
+
+/**
+ * 纯展示设置页（截图测试直接渲染）。
+ */
+@Composable
+fun SettingsContent(
+    settings: AppSettings,
+    serverUrl: String,
+    deviceNameSaved: String,
+    hasCredentials: Boolean,
+    sync: SyncUiState,
+    pending: Int,
+    snackbarHostState: SnackbarHostState,
+    callbacks: SettingsCallbacks,
+) {
     var url by remember { mutableStateOf(serverUrl) }
     var user by remember { mutableStateOf("") }
     var pass by remember { mutableStateOf("") }
+    var showPass by remember { mutableStateOf(false) }
     var deviceName by remember { mutableStateOf(deviceNameSaved) }
-    var message by remember { mutableStateOf<String?>(null) }
     var fontSize by remember { mutableStateOf(settings.fontSize.toFloat()) }
     var lineHeight by remember { mutableStateOf(settings.lineHeight) }
     var paragraphSpacing by remember { mutableStateOf(settings.paragraphSpacing) }
@@ -67,212 +180,358 @@ fun SettingsScreen(vm: AppViewModel, onBack: () -> Unit) {
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("设置") },
-                navigationIcon = { TextButton(onClick = onBack) { Text("返回") } },
+                title = { Text("设置", style = MaterialTheme.typography.titleLarge) },
+                navigationIcon = {
+                    IconButton(onClick = callbacks.onBack) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.surface,
+                    scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+                ),
             )
         },
+        snackbarHost = { WritingSnackbarHost(snackbarHostState) },
     ) { padding ->
-        LazyColumn(
-            modifier = Modifier.padding(padding).fillMaxSize(),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            item {
-                Card(Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(16.dp)) {
-                        Text("站点账号（仅 basic auth 一层）", fontWeight = FontWeight.SemiBold)
+        Column(Modifier.padding(padding).fillMaxSize()) {
+            SyncStatusBar(sync = sync, pending = pending, hasCredentials = hasCredentials, onSync = callbacks.onSync)
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(
+                    start = 16.dp, end = 16.dp, top = 8.dp, bottom = 32.dp,
+                ),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                item(key = "account") {
+                    SettingsCard(title = "站点账号与同步", icon = Icons.Filled.Lock) {
                         Text(
-                            "地址填站点 /write/ 的完整前缀；账号密码与浏览器打开 /dsh 用的是同一套。账号密码用 Android Keystore 加密存本机，不写日志、不上传到别处。",
-                            fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(vertical = 6.dp),
+                            "只使用站点原有 basic auth 一层，与浏览器打开 /dsh 的账号密码相同。账号密码用 Android Keystore 加密存本机，不写日志、不上传到别处。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                        OutlinedTextField(value = url, onValueChange = { url = it }, label = { Text("服务器地址") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                        Spacer(Modifier.height(8.dp))
+                        Spacer(Modifier.size(12.dp))
                         OutlinedTextField(
-                            value = user, onValueChange = { user = it }, label = { Text(if (hasCreds) "站点账号（已保存，重填可替换）" else "站点账号") },
-                            singleLine = true, modifier = Modifier.fillMaxWidth(),
-                        )
-                        Spacer(Modifier.height(8.dp))
-                        OutlinedTextField(
-                            value = pass, onValueChange = { pass = it },
-                            label = { Text(if (hasCreds) "站点密码（已保存，重填可替换）" else "站点密码") },
-                            singleLine = true, visualTransformation = PasswordVisualTransformation(),
+                            value = url,
+                            onValueChange = { url = it },
+                            label = { Text("服务器地址") },
+                            leadingIcon = { Icon(Icons.Filled.Cloud, contentDescription = null) },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
                             modifier = Modifier.fillMaxWidth(),
                         )
-                        Spacer(Modifier.height(8.dp))
-                        Row {
-                            Button(onClick = {
-                                scope.launch {
-                                    try {
-                                        vm.saveCredentials(url, user, pass)
-                                        user = ""
-                                        pass = ""
-                                        message = "账号密码已加密保存。点「同步」把云端数据拉下来。"
-                                    } catch (e: Exception) {
-                                        message = e.message ?: "保存失败"
-                                    }
+                        Spacer(Modifier.size(10.dp))
+                        OutlinedTextField(
+                            value = user,
+                            onValueChange = { user = it },
+                            label = { Text(if (hasCredentials) "站点账号（已保存，重填可替换）" else "站点账号") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Spacer(Modifier.size(10.dp))
+                        OutlinedTextField(
+                            value = pass,
+                            onValueChange = { pass = it },
+                            label = { Text(if (hasCredentials) "站点密码（已保存，重填可替换）" else "站点密码") },
+                            singleLine = true,
+                            visualTransformation = if (showPass) VisualTransformation.None else PasswordVisualTransformation(),
+                            trailingIcon = {
+                                IconButton(onClick = { showPass = !showPass }) {
+                                    Icon(
+                                        imageVector = if (showPass) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                                        contentDescription = if (showPass) "隐藏密码" else "显示密码",
+                                    )
                                 }
-                            }) { Text("保存账号密码") }
-                            Spacer(Modifier.height(0.dp))
-                            TextButton(onClick = {
-                                scope.launch {
-                                    vm.clearCredentials()
-                                    message = "已清除本机保存的账号密码。"
-                                }
-                            }) { Text("清除凭据") }
-                        }
-                        Text(if (hasCreds) "当前状态：已保存凭据" else "当前状态：未保存凭据", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Spacer(Modifier.height(8.dp))
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            OutlinedTextField(
-                                value = deviceName, onValueChange = { deviceName = it }, label = { Text("设备名（冲突副本会显示）") },
-                                singleLine = true, modifier = Modifier.weight(1f),
-                            )
-                            TextButton(onClick = { scope.launch { vm.saveDeviceName(deviceName); message = "设备名已保存。" } }) { Text("保存") }
-                        }
-                    }
-                }
-            }
-
-            item { SyncBar(vm) }
-
-            item {
-                Card(Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(16.dp)) {
-                        Text("编辑器外观", fontWeight = FontWeight.SemiBold)
-                        Text("主题", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp))
-                        Row(Modifier.fillMaxWidth()) {
-                            ThemeOption("日间", settings.theme == "day", Modifier.weight(1f)) {
-                                scope.launch { vm.updateSetting("editor.theme", "day") }
-                            }
-                            ThemeOption("夜间", settings.theme == "night", Modifier.weight(1f)) {
-                                scope.launch { vm.updateSetting("editor.theme", "night") }
-                            }
-                            ThemeOption("护眼", settings.theme == "eye", Modifier.weight(1f)) {
-                                scope.launch { vm.updateSetting("editor.theme", "eye") }
-                            }
-                        }
-                        Text("字体", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp))
-                        Row(Modifier.fillMaxWidth()) {
-                            ThemeOption("无衬线", settings.fontFamily == "sans", Modifier.weight(1f)) {
-                                scope.launch { vm.updateSetting("editor.fontFamily", "sans") }
-                            }
-                            ThemeOption("衬线", settings.fontFamily == "serif", Modifier.weight(1f)) {
-                                scope.launch { vm.updateSetting("editor.fontFamily", "serif") }
-                            }
-                            ThemeOption("等宽", settings.fontFamily == "mono", Modifier.weight(1f)) {
-                                scope.launch { vm.updateSetting("editor.fontFamily", "mono") }
-                            }
-                        }
-                        Text("字号：${fontSize.roundToInt()}", fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp))
-                        Slider(
-                            value = fontSize, onValueChange = { fontSize = it }, valueRange = 16f..28f, steps = 11,
-                            onValueChangeFinished = { scope.launch { vm.updateSetting("editor.fontSize", fontSize.roundToInt()) } },
+                            },
+                            modifier = Modifier.fillMaxWidth(),
                         )
-                        Text("行距：${lineHeight}", fontSize = 13.sp)
-                        Slider(
-                            value = lineHeight, onValueChange = { lineHeight = it }, valueRange = 1.4f..2.2f, steps = 7,
-                            onValueChangeFinished = { scope.launch { vm.updateSetting("editor.lineHeight", (lineHeight * 10).roundToInt() / 10f) } },
-                        )
-                        Text("段间距：${paragraphSpacing}", fontSize = 13.sp)
-                        Slider(
-                            value = paragraphSpacing, onValueChange = { paragraphSpacing = it }, valueRange = 0f..1f, steps = 9,
-                            onValueChangeFinished = { scope.launch { vm.updateSetting("editor.paragraphSpacing", (paragraphSpacing * 10).roundToInt() / 10f) } },
-                        )
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text("首行缩进（编辑器内以两个全角空格显示）", modifier = Modifier.weight(1f), fontSize = 14.sp)
-                            Switch(checked = settings.firstLineIndent, onCheckedChange = {
-                                scope.launch { vm.updateSetting("editor.firstLineIndent", it) }
-                            })
+                        Spacer(Modifier.size(14.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Button(
+                                onClick = { callbacks.onSaveCredentials(url, user, pass); user = ""; pass = "" },
+                                modifier = Modifier.weight(1f),
+                            ) { Text("保存账号") }
+                            OutlinedButton(
+                                onClick = callbacks.onClearCredentials,
+                                modifier = Modifier.weight(1f),
+                            ) { Text("清除凭据") }
                         }
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text("显示快捷键栏", modifier = Modifier.weight(1f), fontSize = 14.sp)
-                            Switch(checked = settings.shortcutVisible, onCheckedChange = {
-                                scope.launch { vm.updateSetting("shortcut.visible", it) }
-                            })
-                        }
+                        Spacer(Modifier.size(8.dp))
                         Text(
-                            "说明：段间距在移动端为近似显示；排版与导出严格按行处理。",
-                            fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            if (hasCredentials) "当前状态：已保存凭据" else "当前状态：未保存凭据",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (hasCredentials) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(Modifier.size(12.dp))
+                        OutlinedTextField(
+                            value = deviceName,
+                            onValueChange = { deviceName = it },
+                            label = { Text("设备名（冲突副本会显示）") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                            trailingIcon = {
+                                IconButton(onClick = { callbacks.onSaveDeviceName(deviceName) }) {
+                                    Icon(Icons.Filled.Save, contentDescription = "保存设备名")
+                                }
+                            },
                         )
                     }
                 }
-            }
 
-            item {
-                Card(Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(16.dp)) {
-                        Text("快捷键栏内容", fontWeight = FontWeight.SemiBold)
-                        Text("常用标点（每行一个，最多 30 项）", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp))
-                        OutlinedTextField(value = punctText, onValueChange = { punctText = it }, modifier = Modifier.fillMaxWidth(), maxLines = 6)
-                        Spacer(Modifier.height(8.dp))
-                        Text("角色名 / 常用名（每行一个，最多 100 项）", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        OutlinedTextField(value = namesText, onValueChange = { namesText = it }, modifier = Modifier.fillMaxWidth(), maxLines = 6)
-                        Spacer(Modifier.height(8.dp))
-                        Button(onClick = {
-                            scope.launch {
-                                val punct = punctText.split('\n').map { it.trim() }.filter { it.isNotEmpty() }.take(30).map { it.take(8) }
-                                val names = namesText.split('\n').map { it.trim() }.filter { it.isNotEmpty() }.take(100).map { it.take(40) }
-                                vm.updateSetting("shortcut.punctuation", punct)
-                                vm.updateSetting("shortcut.names", names)
-                                message = "快捷键栏已保存。"
-                            }
-                        }) { Text("保存快捷键栏") }
+                item(key = "appearance") {
+                    SettingsCard(title = "编辑器外观", icon = Icons.Filled.Tune) {
+                        Text("主题", style = MaterialTheme.typography.labelLarge)
+                        Spacer(Modifier.size(8.dp))
+                        OptionSegment(
+                            options = listOf("日间" to "day", "夜间" to "night", "护眼" to "eye"),
+                            selected = settings.theme,
+                            onSelect = { callbacks.onUpdateSetting("editor.theme", it) },
+                        )
+                        Spacer(Modifier.size(12.dp))
+                        SettingSwitchRow(
+                            title = "跟随系统配色",
+                            supporting = "Android 12+ 使用壁纸动态取色（Material You）；关闭或旧系统时使用应用内 fallback 配色。护眼模式始终保留绿色纸面。",
+                            checked = settings.dynamicColor,
+                            onCheckedChange = { callbacks.onUpdateSetting("theme.dynamicColor", it) },
+                        )
+                        Spacer(Modifier.size(12.dp))
+                        Text("字体", style = MaterialTheme.typography.labelLarge)
+                        Spacer(Modifier.size(8.dp))
+                        OptionSegment(
+                            options = listOf("无衬线" to "sans", "衬线" to "serif", "等宽" to "mono"),
+                            selected = settings.fontFamily,
+                            onSelect = { callbacks.onUpdateSetting("editor.fontFamily", it) },
+                        )
+                        Spacer(Modifier.size(16.dp))
+                        SliderField(
+                            label = "字号",
+                            valueText = fontSize.roundToInt().toString(),
+                            value = fontSize,
+                            valueRange = 16f..28f,
+                            steps = 11,
+                            onValueChange = { fontSize = it },
+                            onValueChangeFinished = { callbacks.onUpdateSetting("editor.fontSize", fontSize.roundToInt()) },
+                        )
+                        SliderField(
+                            label = "行距",
+                            valueText = String.format(Locale.ROOT, "%.1f", lineHeight),
+                            value = lineHeight,
+                            valueRange = 1.4f..2.2f,
+                            steps = 7,
+                            onValueChange = { lineHeight = it },
+                            onValueChangeFinished = {
+                                callbacks.onUpdateSetting("editor.lineHeight", (lineHeight * 10).roundToInt() / 10f)
+                            },
+                        )
+                        SliderField(
+                            label = "段间距",
+                            valueText = String.format(Locale.ROOT, "%.1f", paragraphSpacing),
+                            value = paragraphSpacing,
+                            valueRange = 0f..1f,
+                            steps = 9,
+                            onValueChange = { paragraphSpacing = it },
+                            onValueChangeFinished = {
+                                callbacks.onUpdateSetting("editor.paragraphSpacing", (paragraphSpacing * 10).roundToInt() / 10f)
+                            },
+                        )
+                        SettingSwitchRow(
+                            title = "首行缩进",
+                            supporting = "编辑器内以两个全角空格显示",
+                            checked = settings.firstLineIndent,
+                            onCheckedChange = { callbacks.onUpdateSetting("editor.firstLineIndent", it) },
+                        )
+                        SettingSwitchRow(
+                            title = "显示快捷键栏",
+                            supporting = "编辑页底部的标点与角色名快捷插入栏",
+                            checked = settings.shortcutVisible,
+                            onCheckedChange = { callbacks.onUpdateSetting("shortcut.visible", it) },
+                        )
+                        Text(
+                            "段间距在移动端为近似显示；排版与导出严格按行处理。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
                 }
-            }
 
-            item {
-                Card(Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(16.dp)) {
-                        Text("导出默认选项", fontWeight = FontWeight.SemiBold)
-                        val eo = settings.exportOptions
-                        fun update(neo: ExportOptions) {
-                            scope.launch {
-                                vm.updateSetting(
-                                    "export.options",
-                                    JSONObject()
-                                        .put("includeOutline", neo.includeOutline)
-                                        .put("includeBookHeader", neo.includeBookHeader)
-                                        .put("includeVolumeTitles", neo.includeVolumeTitles)
-                                        .put("includeChapterTitles", neo.includeChapterTitles),
-                                )
-                            }
+                item(key = "shortcuts") {
+                    SettingsCard(title = "快捷键栏内容", icon = Icons.Filled.TextFields) {
+                        Text(
+                            "常用标点（每行一个，最多 30 项）",
+                            style = MaterialTheme.typography.labelLarge,
+                        )
+                        Spacer(Modifier.size(8.dp))
+                        OutlinedTextField(
+                            value = punctText,
+                            onValueChange = { punctText = it },
+                            modifier = Modifier.fillMaxWidth(),
+                            maxLines = 6,
+                        )
+                        Spacer(Modifier.size(12.dp))
+                        Text("角色名 / 常用名（每行一个，最多 100 项）", style = MaterialTheme.typography.labelLarge)
+                        Spacer(Modifier.size(8.dp))
+                        OutlinedTextField(
+                            value = namesText,
+                            onValueChange = { namesText = it },
+                            modifier = Modifier.fillMaxWidth(),
+                            maxLines = 6,
+                        )
+                        Spacer(Modifier.size(14.dp))
+                        FilledTonalButton(
+                            onClick = {
+                                val punct = punctText.split('\n').map { it.trim() }.filter { it.isNotEmpty() }
+                                    .take(30).map { it.take(8) }
+                                val names = namesText.split('\n').map { it.trim() }.filter { it.isNotEmpty() }
+                                    .take(100).map { it.take(40) }
+                                callbacks.onSaveShortcuts(punct, names)
+                            },
+                        ) {
+                            Icon(Icons.Filled.Save, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.size(8.dp))
+                            Text("保存快捷键栏")
                         }
-                        CheckRow("包含大纲", eo.includeOutline) { update(eo.copy(includeOutline = it)) }
-                        CheckRow("包含书名/作者/简介", eo.includeBookHeader) { update(eo.copy(includeBookHeader = it)) }
-                        CheckRow("包含卷名", eo.includeVolumeTitles) { update(eo.copy(includeVolumeTitles = it)) }
-                        CheckRow("包含章节标题", eo.includeChapterTitles) { update(eo.copy(includeChapterTitles = it)) }
-                        Text("TXT 离线导出与 DOCX/PDF 服务端导出共用这套选项。整本导出/备份在作品页「导出」。", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
-            }
 
-            item {
-                Text(
-                    "写作台 Android ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})\n" +
-                        "原生 Kotlin + Jetpack Compose，非 WebView；本地 Room + DataStore；离线可写，联网自动同步。",
-                    fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                item(key = "export") {
+                    SettingsCard(title = "导出默认选项", icon = Icons.Filled.FileUpload) {
+                        val eo = settings.exportOptions
+                        fun update(neo: ExportOptions) = callbacks.onUpdateExportOptions(neo)
+                        OptionSwitchRow("包含大纲", eo.includeOutline) { update(eo.copy(includeOutline = it)) }
+                        OptionSwitchRow("包含书名/作者/简介", eo.includeBookHeader) { update(eo.copy(includeBookHeader = it)) }
+                        OptionSwitchRow("包含卷名", eo.includeVolumeTitles) { update(eo.copy(includeVolumeTitles = it)) }
+                        OptionSwitchRow("包含章节标题", eo.includeChapterTitles) { update(eo.copy(includeChapterTitles = it)) }
+                        Spacer(Modifier.size(8.dp))
+                        Text(
+                            "TXT 离线导出与 DOCX/PDF 服务端导出共用这套选项。整本导出/备份在作品页「导出」。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+
+                item(key = "about") {
+                    Text(
+                        "写作台 Android ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})\n" +
+                            "原生 Kotlin + Jetpack Compose · Material 3 Expressive · 非 WebView\n" +
+                            "本地 Room + DataStore；离线可写，联网自动同步。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 8.dp),
+                    )
+                }
             }
         }
     }
-
-    message?.let { MessageDialog(title = "提示", message = it, onDismiss = { message = null }) }
 }
 
 @Composable
-private fun ThemeOption(label: String, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
-    Row(modifier = modifier.clickable { onClick() }, verticalAlignment = Alignment.CenterVertically) {
-        RadioButton(selected = selected, onClick = onClick)
-        Text(label, fontSize = 14.sp)
+private fun SettingsCard(
+    title: String,
+    icon: ImageVector,
+    content: @Composable () -> Unit,
+) {
+    ElevatedCard(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(20.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Surface(
+                    shape = MaterialTheme.shapes.medium,
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                ) {
+                    Icon(icon, contentDescription = null, modifier = Modifier.padding(8.dp).size(20.dp))
+                }
+                Spacer(Modifier.size(12.dp))
+                Text(title, style = MaterialTheme.typography.titleMedium)
+            }
+            Spacer(Modifier.size(14.dp))
+            content()
+        }
     }
 }
 
 @Composable
-private fun CheckRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
-    Row(Modifier.fillMaxWidth().clickable { onChange(!checked) }, verticalAlignment = Alignment.CenterVertically) {
-        Checkbox(checked = checked, onCheckedChange = onChange)
-        Text(label, fontSize = 14.sp)
+private fun OptionSegment(
+    options: List<Pair<String, String>>,
+    selected: String,
+    onSelect: (String) -> Unit,
+) {
+    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+        options.forEachIndexed { index, (label, value) ->
+            SegmentedButton(
+                selected = selected == value,
+                onClick = { onSelect(value) },
+                shape = SegmentedButtonDefaults.itemShape(index = index, count = options.size),
+                label = { Text(label, maxLines = 1) },
+            )
+        }
+    }
+}
+
+@Composable
+private fun SettingSwitchRow(
+    title: String,
+    supporting: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge)
+            Text(
+                supporting,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Spacer(Modifier.size(12.dp))
+        Switch(checked = checked, onCheckedChange = onCheckedChange)
+    }
+}
+
+@Composable
+private fun OptionSwitchRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    ListItem(
+        headlineContent = { Text(label, style = MaterialTheme.typography.bodyLarge) },
+        trailingContent = {
+            Switch(
+                checked = checked,
+                onCheckedChange = onChange,
+                modifier = Modifier.padding(start = 8.dp),
+            )
+        },
+        colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+        modifier = Modifier.padding(vertical = 1.dp),
+    )
+}
+
+@Composable
+private fun SliderField(
+    label: String,
+    valueText: String,
+    value: Float,
+    valueRange: ClosedFloatingPointRange<Float>,
+    steps: Int,
+    onValueChange: (Float) -> Unit,
+    onValueChangeFinished: () -> Unit,
+) {
+    Column(Modifier.padding(top = 4.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+            Text(valueText, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+        }
+        Slider(
+            value = value,
+            onValueChange = onValueChange,
+            valueRange = valueRange,
+            steps = steps,
+            onValueChangeFinished = onValueChangeFinished,
+        )
     }
 }

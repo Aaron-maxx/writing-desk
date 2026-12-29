@@ -1,28 +1,83 @@
+@file:OptIn(ExperimentalMaterial3Api::class)
+
 package site.yuyu.xiezuotai.ui
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Redo
+import androidx.compose.material.icons.automirrored.filled.Undo
+import androidx.compose.material.icons.filled.ArrowDownward
+import androidx.compose.material.icons.filled.ArrowUpward
+import androidx.compose.material.icons.filled.AutoFixHigh
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.CloudDone
+import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.DriveFileRenameOutline
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Save
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FloatingToolbarDefaults
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.HorizontalFloatingToolbar
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -30,9 +85,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.AnnotatedString
@@ -45,12 +105,16 @@ import androidx.compose.ui.text.input.OffsetMapping
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.TransformedText
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import site.yuyu.xiezuotai.AppViewModel
+import site.yuyu.xiezuotai.SyncUiState
 import site.yuyu.xiezuotai.data.AppSettings
 import site.yuyu.xiezuotai.data.ChapterEntity
+import site.yuyu.xiezuotai.data.DailyStatEntity
 import site.yuyu.xiezuotai.data.SnapshotEntity
 import site.yuyu.xiezuotai.domain.countWords
 import site.yuyu.xiezuotai.domain.formatDateTime
@@ -60,9 +124,29 @@ import site.yuyu.xiezuotai.domain.normalizeNewlines
 import site.yuyu.xiezuotai.domain.snapshotReasonLabel
 import kotlin.math.roundToInt
 
+/**
+ * 编辑器的外部动作集合。界面本身不直接持有 ViewModel，便于用假数据做截图测试。
+ */
+interface EditorActions {
+    fun beginEditor(chapterId: String, initialText: String) {}
+    fun rememberPosition(bookId: String, chapterId: String) {}
+    fun onEditorTextChanged(chapterId: String, text: String) {}
+    fun flushEditorAsync() {}
+    suspend fun flushEditor() {}
+    suspend fun manualSnapshot(chapterId: String, text: String, note: String): Boolean = true
+    suspend fun restoreSnapshot(snapshotId: String, liveText: String): String? = null
+    suspend fun snapshotBeforeFormat(chapterId: String, text: String) {}
+    suspend fun renameChapter(id: String, title: String) {}
+    fun onSync() {}
+    fun onBack() {}
+    fun onOpenSettings() {}
+    fun showMessage(message: String) {}
+}
+
 @Composable
 fun EditorScreen(
     vm: AppViewModel,
+    messenger: Messenger,
     chapterId: String,
     onBack: () -> Unit,
     onOpenSettings: () -> Unit,
@@ -70,13 +154,85 @@ fun EditorScreen(
     val chapters by vm.chapters.collectAsState()
     val chapter = chapters.firstOrNull { it.id == chapterId && it.deletedAt == null }
     if (chapter == null) {
-        Column(Modifier.padding(24.dp)) {
-            TextButton(onClick = onBack) { Text("返回") }
-            Text("章节不存在或已删除。若它是刚从云端删除的，冲突副本可在「冲突」里查看。")
-        }
+        MissingChapterScreen(onBack = onBack)
         return
     }
-    EditorContent(vm, chapter, chapters, onBack, onOpenSettings)
+    val settings by vm.settings.collectAsState()
+    val daily by vm.daily.collectAsState()
+    val pending by vm.pendingCount.collectAsState()
+    val saved by vm.editorSaved.collectAsState()
+    val reloadTick by vm.editorReloadTick.collectAsState()
+    val snapshots by vm.snapshots.collectAsState()
+    val sync by vm.syncState.collectAsState()
+    val scope = rememberCoroutineScope()
+
+    val actions = remember(vm, messenger, onBack, onOpenSettings, scope) {
+        object : EditorActions {
+            override fun beginEditor(chapterId: String, initialText: String) = vm.beginEditor(chapterId, initialText)
+            override fun rememberPosition(bookId: String, chapterId: String) = vm.rememberPosition(bookId, chapterId)
+            override fun onEditorTextChanged(chapterId: String, text: String) = vm.onEditorTextChanged(chapterId, text)
+            override fun flushEditorAsync() = vm.flushEditorAsync()
+            override suspend fun flushEditor() = vm.flushEditor()
+            override suspend fun manualSnapshot(chapterId: String, text: String, note: String): Boolean =
+                vm.manualSnapshot(chapterId, text, note)
+            override suspend fun restoreSnapshot(snapshotId: String, liveText: String): String? =
+                vm.restoreSnapshot(snapshotId, liveText)
+            override suspend fun snapshotBeforeFormat(chapterId: String, text: String) =
+                vm.snapshotBeforeFormat(chapterId, text)
+            override suspend fun renameChapter(id: String, title: String) = vm.renameChapter(id, title)
+            override fun onSync() = vm.syncNow(manual = true)
+            override fun onBack() {
+                vm.flushEditorAsync()
+                onBack()
+            }
+            override fun onOpenSettings() {
+                vm.flushEditorAsync()
+                onOpenSettings()
+            }
+            override fun showMessage(message: String) = messenger.show(message)
+        }
+    }
+
+    EditorContent(
+        chapter = chapter,
+        chapters = chapters,
+        settings = settings,
+        daily = daily,
+        pending = pending,
+        saved = saved,
+        reloadTick = reloadTick,
+        snapshots = snapshots,
+        sync = sync,
+        snackbarHostState = messenger.hostState,
+        actions = actions,
+    )
+}
+
+@Composable
+private fun MissingChapterScreen(onBack: () -> Unit) {
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("章节") },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface),
+            )
+        },
+    ) { padding ->
+        Box(Modifier.padding(padding).fillMaxSize(), contentAlignment = Alignment.Center) {
+            EmptyState(
+                icon = Icons.Filled.Description,
+                title = "章节不存在或已删除",
+                message = "若它是刚从云端删除的，冲突副本可在「冲突」里查看。",
+                actionLabel = "返回",
+                onAction = onBack,
+            )
+        }
+    }
 }
 
 private class EditorHistory {
@@ -156,6 +312,8 @@ private class EditorVisualTransformation(
     private val indent: Boolean,
     private val matches: List<IntRange>,
     private val currentMatch: Int,
+    private val currentMatchColor: Color,
+    private val matchColor: Color,
 ) : VisualTransformation {
     override fun filter(text: AnnotatedString): TransformedText {
         val original = text.text
@@ -182,7 +340,7 @@ private class EditorVisualTransformation(
                 val eOff = offsets[(r.last + 1).coerceIn(0, original.length)]
                 if (eOff > sOff) {
                     addStyle(
-                        SpanStyle(background = if (idx == currentMatch) Color(0x99FFB300) else Color(0x55FFC107)),
+                        SpanStyle(background = if (idx == currentMatch) currentMatchColor else matchColor),
                         sOff, eOff,
                     )
                 }
@@ -205,28 +363,30 @@ private class EditorVisualTransformation(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun EditorContent(
-    vm: AppViewModel,
+fun EditorContent(
     chapter: ChapterEntity,
     chapters: List<ChapterEntity>,
-    onBack: () -> Unit,
-    onOpenSettings: () -> Unit,
+    settings: AppSettings,
+    daily: DailyStatEntity,
+    pending: Int,
+    saved: Boolean,
+    reloadTick: Int,
+    snapshots: List<SnapshotEntity>,
+    sync: SyncUiState,
+    snackbarHostState: SnackbarHostState,
+    actions: EditorActions,
 ) {
     val chapterId = chapter.id
-    val settings by vm.settings.collectAsState()
-    val daily by vm.daily.collectAsState()
-    val pending by vm.pendingCount.collectAsState()
-    val saved by vm.editorSaved.collectAsState()
-    val reloadTick by vm.editorReloadTick.collectAsState()
-    val snapshots by vm.snapshots.collectAsState()
     val scope = rememberCoroutineScope()
+    val focusRequester = remember { FocusRequester() }
 
     var textFieldValue by remember(chapterId) { mutableStateOf(TextFieldValue(chapter.content)) }
     val history = remember(chapterId) { EditorHistory() }
     var historyVersion by remember(chapterId) { mutableStateOf(0) }
     var lastTick by remember(chapterId) { mutableStateOf(reloadTick) }
+    var editorHasFocus by remember { mutableStateOf(false) }
+    var restoreEditorFocus by remember { mutableStateOf(false) }
 
     var menuOpen by remember { mutableStateOf(false) }
     var searchOpen by remember { mutableStateOf(false) }
@@ -239,12 +399,15 @@ private fun EditorContent(
     var manualOpen by remember { mutableStateOf(false) }
     var renameOpen by remember { mutableStateOf(false) }
     var formatPreview by remember { mutableStateOf<String?>(null) }
-    var message by remember { mutableStateOf<String?>(null) }
     var confirmReplaceAll by remember { mutableStateOf(false) }
+    var shortcutsExpanded by rememberSaveable { mutableStateOf(true) }
+    fun notify(text: String) {
+        actions.showMessage(text)
+    }
 
     LaunchedEffect(chapterId) {
-        vm.beginEditor(chapterId, chapter.content)
-        vm.rememberPosition(chapter.bookId, chapterId)
+        actions.beginEditor(chapterId, chapter.content)
+        actions.rememberPosition(chapter.bookId, chapterId)
     }
 
     LaunchedEffect(reloadTick) {
@@ -272,7 +435,7 @@ private fun EditorContent(
         if (recordHistory) history.record(textFieldValue)
         textFieldValue = normalized
         historyVersion++
-        vm.onEditorTextChanged(chapterId, normalized.text)
+        actions.onEditorTextChanged(chapterId, normalized.text)
     }
 
     fun insertAtCursor(s: String) {
@@ -324,8 +487,28 @@ private fun EditorContent(
         currentMatch = 0
     }
 
-    val transformation = remember(settings.firstLineIndent, matches, activeIndex) {
-        EditorVisualTransformation(settings.firstLineIndent, matches, activeIndex)
+    fun undo() {
+        val v = history.undo(textFieldValue)
+        if (v != null) {
+            historyVersion++
+            textFieldValue = v
+            actions.onEditorTextChanged(chapterId, v.text)
+        }
+    }
+
+    fun redo() {
+        val v = history.redo(textFieldValue)
+        if (v != null) {
+            historyVersion++
+            textFieldValue = v
+            actions.onEditorTextChanged(chapterId, v.text)
+        }
+    }
+
+    val currentMatchColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.42f)
+    val matchColor = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.72f)
+    val transformation = remember(settings.firstLineIndent, matches, activeIndex, currentMatchColor, matchColor) {
+        EditorVisualTransformation(settings.firstLineIndent, matches, activeIndex, currentMatchColor, matchColor)
     }
     val fontFamily = when (settings.fontFamily) {
         "serif" -> FontFamily.Serif
@@ -333,6 +516,12 @@ private fun EditorContent(
         else -> FontFamily.SansSerif
     }
     val lineHeightSp = settings.fontSize * (settings.lineHeight + settings.paragraphSpacing * 0.5f)
+    val editorTextStyle = MaterialTheme.typography.bodyLarge.copy(
+        fontSize = settings.fontSize.sp,
+        lineHeight = lineHeightSp.sp,
+        fontFamily = fontFamily,
+        color = MaterialTheme.colorScheme.onSurface,
+    )
 
     val liveWc = countWords(textFieldValue.text)
     val otherBody = chapters.filter {
@@ -341,145 +530,339 @@ private fun EditorContent(
     val bookWords = otherBody + liveWc
     val speed = if (daily.activeMs > 0) (daily.added / (daily.activeMs / 60000.0)).roundToInt() else 0
 
+    // 保留 historyVersion 读取，保证撤销/重做按钮的 enabled 状态随历史栈更新
+    val canUndo = historyVersion >= 0 && history.canUndo()
+    val canRedo = historyVersion >= 0 && history.canRedo()
+
+    val anySheetOpen = searchOpen || historyOpen || formatPreview != null || manualOpen || renameOpen || confirmReplaceAll || previewSnapshot != null
+    LaunchedEffect(anySheetOpen) {
+        if (!anySheetOpen && restoreEditorFocus) {
+            restoreEditorFocus = false
+            delay(80)
+            focusRequester.requestFocus()
+        }
+    }
+
+    fun openSearch() {
+        restoreEditorFocus = editorHasFocus
+        searchOpen = true
+    }
+
+    fun openHistory() {
+        restoreEditorFocus = editorHasFocus
+        scope.launch {
+            actions.flushEditor()
+            historyOpen = true
+        }
+    }
+
+    fun openFormatPreview() {
+        restoreEditorFocus = editorHasFocus
+        val formatted = formatText(textFieldValue.text)
+        if (formatted == normalizeNewlines(textFieldValue.text)) {
+            notify("已是规范格式，无需调整。")
+        } else {
+            formatPreview = formatted
+        }
+    }
+
     Scaffold(
+        modifier = Modifier.fillMaxSize(),
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
             TopAppBar(
-                title = { Text(chapter.title.ifBlank { "未命名" }, maxLines = 1) },
-                navigationIcon = { TextButton(onClick = { vm.flushEditorAsync(); onBack() }) { Text("返回") } },
+                title = {
+                    Text(
+                        chapter.title.ifBlank { "未命名" },
+                        style = MaterialTheme.typography.titleMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                },
+                navigationIcon = {
+                    IconButton(onClick = { actions.onBack() }) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
+                    }
+                },
                 actions = {
+                    AnimatedContent(
+                        targetState = saved,
+                        transitionSpec = { fadeOnlyTransition() },
+                        label = "saveState",
+                    ) { isSaved ->
+                        IconButton(onClick = {
+                            actions.flushEditorAsync()
+                            notify(if (isSaved) "正文已保存到本机，联网后自动同步。" else "正在保存，切后台也会自动落盘。")
+                        }) {
+                            Icon(
+                                imageVector = if (isSaved) Icons.Filled.CloudDone else Icons.Filled.Save,
+                                contentDescription = if (isSaved) "已保存到本机" else "待保存",
+                                tint = if (isSaved) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+                            )
+                        }
+                    }
                     Box {
-                        TextButton(onClick = { menuOpen = true }) { Text("菜单") }
+                        IconButton(onClick = { menuOpen = true }) {
+                            Icon(Icons.Filled.MoreVert, contentDescription = "编辑菜单")
+                        }
                         DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                            DropdownMenuItem(text = { Text("历史版本") }, onClick = {
-                                menuOpen = false
-                                scope.launch { vm.flushEditor() }
-                                historyOpen = true
-                            })
-                            DropdownMenuItem(text = { Text("保存手动快照") }, onClick = { menuOpen = false; manualOpen = true })
-                            DropdownMenuItem(text = { Text("查找替换") }, onClick = { menuOpen = false; searchOpen = true })
-                            DropdownMenuItem(text = { Text("一键排版") }, onClick = {
-                                menuOpen = false
-                                val formatted = formatText(textFieldValue.text)
-                                if (formatted == normalizeNewlines(textFieldValue.text)) {
-                                    message = "已是规范格式，无需调整。"
-                                } else {
-                                    formatPreview = formatted
-                                }
-                            })
-                            DropdownMenuItem(text = { Text("重命名章节") }, onClick = {
-                                menuOpen = false
-                                renameOpen = true
-                            })
-                            DropdownMenuItem(text = { Text("设置") }, onClick = {
-                                menuOpen = false
-                                vm.flushEditorAsync()
-                                onOpenSettings()
-                            })
+                            DropdownMenuItem(
+                                text = { Text("历史版本") },
+                                leadingIcon = { Icon(Icons.Filled.History, contentDescription = null) },
+                                onClick = { menuOpen = false; openHistory() },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("保存手动快照") },
+                                leadingIcon = { Icon(Icons.Filled.Save, contentDescription = null) },
+                                onClick = {
+                                    menuOpen = false
+                                    restoreEditorFocus = editorHasFocus
+                                    manualOpen = true
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("查找替换") },
+                                leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                                onClick = { menuOpen = false; openSearch() },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("一键排版") },
+                                leadingIcon = { Icon(Icons.Filled.AutoFixHigh, contentDescription = null) },
+                                onClick = { menuOpen = false; openFormatPreview() },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("重命名章节") },
+                                leadingIcon = { Icon(Icons.Filled.DriveFileRenameOutline, contentDescription = null) },
+                                onClick = {
+                                    menuOpen = false
+                                    restoreEditorFocus = editorHasFocus
+                                    renameOpen = true
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("设置") },
+                                leadingIcon = { Icon(Icons.Filled.Settings, contentDescription = null) },
+                                onClick = { menuOpen = false; actions.onOpenSettings() },
+                            )
                         }
                     }
                 },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.surface,
+                    scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+                ),
             )
         },
+        bottomBar = {
+            EditorBottomBar(
+                settings = settings,
+                shortcutsExpanded = shortcutsExpanded,
+                onToggleShortcuts = { shortcutsExpanded = !shortcutsExpanded },
+                canUndo = canUndo,
+                canRedo = canRedo,
+                onUndo = { undo() },
+                onRedo = { redo() },
+                onOpenSearch = { openSearch() },
+                onOpenHistory = { openHistory() },
+                onInsert = { insertAtCursor(it) },
+            )
+        },
+        snackbarHost = { WritingSnackbarHost(snackbarHostState) },
     ) { padding ->
-        Column(Modifier.padding(padding).fillMaxSize()) {
-            SyncBar(vm)
-            if (searchOpen) {
-                Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        OutlinedTextField(
-                            value = query, onValueChange = { query = it }, label = { Text("查找") },
-                            singleLine = true, modifier = Modifier.weight(1f),
-                        )
-                        TextButton(onClick = { searchOpen = false }) { Text("关闭") }
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        OutlinedTextField(
-                            value = replacement, onValueChange = { replacement = it }, label = { Text("替换为") },
-                            singleLine = true, modifier = Modifier.weight(1f),
-                        )
-                    }
-                    Row(Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
-                        Text(if (matches.isEmpty()) "0 / 0" else "${activeIndex + 1} / ${matches.size}", fontSize = 13.sp)
-                        TextButton(onClick = { matchCase = !matchCase }) { Text(if (matchCase) "区分大小写：开" else "区分大小写：关") }
-                        TextButton(onClick = { findPrev() }) { Text("上一处") }
-                        TextButton(onClick = { findNext() }) { Text("下一处") }
-                        TextButton(onClick = { replaceCurrent() }) { Text("替换") }
-                        TextButton(onClick = { confirmReplaceAll = true }) { Text("全部替换") }
-                    }
-                }
-            }
+        Column(
+            modifier = Modifier
+                .padding(padding)
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.surface),
+        ) {
+            SyncStatusBar(
+                sync = sync,
+                pending = pending,
+                hasCredentials = sync.hasCredentials,
+                onSync = { actions.onSync() },
+            )
             Row(
-                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    "本章 $liveWc 字 · 全书 $bookWords 字 · 今日 +${daily.added} · $speed 字/分",
-                    fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f),
-                )
-                Text(
-                    if (saved) "已保存" else "待保存",
-                    fontSize = 12.sp,
-                    color = if (saved) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+                    text = "本章 $liveWc 字 · 全书 $bookWords 字 · 今日 +${daily.added} · $speed 字/分",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+                    maxLines = 1,
                 )
             }
-            if (pending > 0) {
-                Text("待同步 $pending 条", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 16.dp))
-            }
-            DividerLine()
+            HorizontalDivider(
+                modifier = Modifier.padding(horizontal = 20.dp),
+                color = MaterialTheme.colorScheme.outlineVariant,
+            )
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 BasicTextField(
                     value = textFieldValue,
                     onValueChange = { newValue -> applyTextChange(newValue) },
-                    modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 12.dp),
-                    textStyle = TextStyle(
-                        fontSize = settings.fontSize.sp,
-                        lineHeight = lineHeightSp.sp,
-                        fontFamily = fontFamily,
-                        color = MaterialTheme.colorScheme.onBackground,
-                    ),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .focusRequester(focusRequester)
+                        .onFocusChanged { editorHasFocus = it.isFocused }
+                        .padding(horizontal = 20.dp, vertical = 14.dp),
+                    textStyle = editorTextStyle,
                     visualTransformation = transformation,
                     cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                     decorationBox = { innerTextField ->
                         Box(Modifier.fillMaxSize()) {
                             if (textFieldValue.text.isEmpty()) {
-                                Text("开始写作…", fontSize = settings.fontSize.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(
+                                    "开始写作…",
+                                    style = editorTextStyle,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                                )
                             }
                             innerTextField()
                         }
                     },
                 )
             }
-            DividerLine()
-            Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = {
-                    val v = history.undo(textFieldValue)
-                    if (v != null) {
-                        historyVersion++
-                        textFieldValue = v
-                        vm.onEditorTextChanged(chapterId, v.text)
-                    }
-                }) { Text("撤销") }
-                TextButton(onClick = {
-                    val v = history.redo(textFieldValue)
-                    if (v != null) {
-                        historyVersion++
-                        textFieldValue = v
-                        vm.onEditorTextChanged(chapterId, v.text)
-                    }
-                }) { Text("重做") }
-                if (settings.shortcutVisible) {
-                    Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
-                        settings.punctuation.forEach { p ->
-                            TextButton(onClick = { insertAtCursor(p) }) { Text(p) }
-                        }
-                        settings.names.forEach { n ->
-                            TextButton(onClick = { insertAtCursor(n) }) { Text(n, maxLines = 1) }
-                        }
-                    }
-                }
-            }
-            Spacer(Modifier.height(2.dp))
+            HorizontalDivider(
+                modifier = Modifier.padding(horizontal = 20.dp),
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
+            )
         }
+    }
+
+    if (searchOpen) {
+        SearchSheet(
+            query = query,
+            onQueryChange = { query = it },
+            replacement = replacement,
+            onReplacementChange = { replacement = it },
+            matchCase = matchCase,
+            onToggleMatchCase = { matchCase = !matchCase },
+            activeIndex = activeIndex,
+            matchCount = matches.size,
+            onPrev = { findPrev() },
+            onNext = { findNext() },
+            onReplace = { replaceCurrent() },
+            onReplaceAll = { confirmReplaceAll = true },
+            onDismiss = { searchOpen = false },
+        )
+    }
+
+    if (historyOpen) {
+        val chapterSnaps = snapshots.filter { it.chapterId == chapterId && it.deletedAt == null }
+        HistorySheet(
+            snapshots = chapterSnaps,
+            onPreview = { previewSnapshot = it },
+            onDismiss = { historyOpen = false },
+        )
+    }
+
+    previewSnapshot?.let { snap ->
+        AlertDialog(
+            onDismissRequest = { previewSnapshot = null },
+            title = {
+                Text(
+                    "${snapshotReasonLabel(snap.reason)} · ${formatDateTime(snap.createdAt)} · ${snap.wordCount} 字",
+                    style = MaterialTheme.typography.titleMedium,
+                )
+            },
+            text = {
+                Text(
+                    snap.content,
+                    modifier = Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState()),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    scope.launch {
+                        val restored = actions.restoreSnapshot(snap.id, textFieldValue.text)
+                        if (restored != null) {
+                            history.clear()
+                            historyVersion++
+                            textFieldValue = TextFieldValue(restored, selection = TextRange(restored.length))
+                            previewSnapshot = null
+                            historyOpen = false
+                            notify("已恢复到所选版本；恢复前正文已自动保存为快照。")
+                        } else {
+                            notify("恢复失败：章节或快照不存在。")
+                        }
+                    }
+                }) { Text("恢复此版本") }
+            },
+            dismissButton = { TextButton(onClick = { previewSnapshot = null }) { Text("关闭") } },
+        )
+    }
+
+    if (manualOpen) {
+        var note by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { manualOpen = false },
+            title = { Text("保存手动快照") },
+            text = {
+                OutlinedTextField(
+                    value = note,
+                    onValueChange = { note = it },
+                    label = { Text("备注（可选）") },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    manualOpen = false
+                    scope.launch {
+                        actions.manualSnapshot(chapterId, textFieldValue.text, note)
+                        notify("已保存手动历史版本。")
+                    }
+                }) { Text("保存") }
+            },
+            dismissButton = { TextButton(onClick = { manualOpen = false }) { Text("取消") } },
+        )
+    }
+
+    if (renameOpen) {
+        var title by remember(chapter.title) { mutableStateOf(chapter.title) }
+        AlertDialog(
+            onDismissRequest = { renameOpen = false },
+            title = { Text("重命名章节") },
+            text = {
+                OutlinedTextField(
+                    value = title,
+                    onValueChange = { title = it },
+                    label = { Text("章节标题") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    renameOpen = false
+                    scope.launch { actions.renameChapter(chapterId, title) }
+                }) { Text("保存") }
+            },
+            dismissButton = { TextButton(onClick = { renameOpen = false }) { Text("取消") } },
+        )
+    }
+
+    formatPreview?.let { preview ->
+        FormatPreviewSheet(
+            previewText = preview,
+            changedWords = countWords(preview) - countWords(textFieldValue.text),
+            onDismiss = { formatPreview = null },
+            onApply = {
+                val formatted = preview
+                formatPreview = null
+                scope.launch {
+                    actions.snapshotBeforeFormat(chapterId, textFieldValue.text)
+                    history.record(textFieldValue)
+                    historyVersion++
+                    textFieldValue = TextFieldValue(formatted, selection = TextRange(formatted.length))
+                    actions.onEditorTextChanged(chapterId, formatted)
+                    actions.flushEditor()
+                    notify("已应用排版。")
+                }
+            },
+        )
     }
 
     if (confirmReplaceAll) {
@@ -497,125 +880,340 @@ private fun EditorContent(
         )
     }
 
-    if (historyOpen) {
-        val chapterSnaps = snapshots.filter { it.chapterId == chapterId && it.deletedAt == null }
-        AlertDialog(
-            onDismissRequest = { historyOpen = false },
-            title = { Text("历史版本（最近 ${chapterSnaps.size} 条）") },
-            text = {
-                Column(Modifier.height(360.dp).verticalScroll(rememberScrollState())) {
-                    if (chapterSnaps.isEmpty()) Text("还没有历史版本。可以点「菜单 → 保存手动快照」。")
-                    chapterSnaps.take(100).forEach { s ->
-                        Column(Modifier.padding(vertical = 4.dp)) {
-                            Text("${formatLongDateTime(s.createdAt)} · ${snapshotReasonLabel(s.reason)} · ${s.wordCount} 字", fontSize = 13.sp)
-                            if (s.note.isNotBlank()) Text("备注：${s.note}", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Row {
-                                TextButton(onClick = { previewSnapshot = s }) { Text("预览") }
+}
+
+@Composable
+private fun EditorBottomBar(
+    settings: AppSettings,
+    shortcutsExpanded: Boolean,
+    onToggleShortcuts: () -> Unit,
+    canUndo: Boolean,
+    canRedo: Boolean,
+    onUndo: () -> Unit,
+    onRedo: () -> Unit,
+    onOpenSearch: () -> Unit,
+    onOpenHistory: () -> Unit,
+    onInsert: (String) -> Unit,
+) {
+    val showShortcuts = settings.shortcutVisible && shortcutsExpanded
+    val spatial = MaterialTheme.motionScheme.fastSpatialSpec<androidx.compose.ui.unit.IntSize>()
+    val effects = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars))
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        AnimatedVisibility(
+            visible = showShortcuts,
+            enter = expandVertically(animationSpec = spatial) + fadeIn(animationSpec = effects),
+            exit = shrinkVertically(animationSpec = spatial) + fadeOut(animationSpec = effects),
+        ) {
+            if (settings.punctuation.isEmpty() && settings.names.isEmpty()) {
+                Text(
+                    "快捷栏为空，去设置里添加标点或角色名。",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(vertical = 6.dp),
+                )
+            } else {
+                LazyRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    contentPadding = PaddingValues(horizontal = 4.dp),
+                ) {
+                    items(settings.punctuation) { p ->
+                        AssistChip(
+                            onClick = { onInsert(p) },
+                            label = { Text(p, style = MaterialTheme.typography.labelLarge) },
+                        )
+                    }
+                    items(settings.names) { n ->
+                        AssistChip(
+                            onClick = { onInsert(n) },
+                            label = {
+                                Text(
+                                    n,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            },
+                        )
+                    }
+                }
+            }
+        }
+        Box(
+            modifier = Modifier
+                .background(
+                    brush = Brush.verticalGradient(
+                        colors = listOf(
+                            MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.94f),
+                            MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.82f),
+                        ),
+                    ),
+                    shape = MaterialTheme.shapes.large,
+                )
+                .border(
+                    width = 1.dp,
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
+                    shape = MaterialTheme.shapes.large,
+                )
+                .padding(1.dp),
+        ) {
+            HorizontalFloatingToolbar(
+                expanded = true,
+                colors = FloatingToolbarDefaults.standardFloatingToolbarColors(
+                    toolbarContainerColor = Color.Transparent,
+                    toolbarContentColor = MaterialTheme.colorScheme.onSurface,
+                ),
+                shape = MaterialTheme.shapes.large,
+                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
+            ) {
+                IconButton(onClick = onUndo, enabled = canUndo) {
+                    Icon(Icons.AutoMirrored.Filled.Undo, contentDescription = "撤销")
+                }
+                IconButton(onClick = onRedo, enabled = canRedo) {
+                    Icon(Icons.AutoMirrored.Filled.Redo, contentDescription = "重做")
+                }
+                IconButton(onClick = onOpenSearch) {
+                    Icon(Icons.Filled.Search, contentDescription = "查找替换")
+                }
+                IconButton(onClick = onOpenHistory) {
+                    Icon(Icons.Filled.History, contentDescription = "历史版本")
+                }
+                IconButton(onClick = onToggleShortcuts, enabled = settings.shortcutVisible) {
+                    Icon(
+                        imageVector = if (shortcutsExpanded) Icons.Filled.ExpandMore else Icons.Filled.ExpandLess,
+                        contentDescription = if (shortcutsExpanded) "收起快捷栏" else "展开快捷栏",
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SearchSheet(
+    query: String,
+    onQueryChange: (String) -> Unit,
+    replacement: String,
+    onReplacementChange: (String) -> Unit,
+    matchCase: Boolean,
+    onToggleMatchCase: () -> Unit,
+    activeIndex: Int,
+    matchCount: Int,
+    onPrev: () -> Unit,
+    onNext: () -> Unit,
+    onReplace: () -> Unit,
+    onReplaceAll: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        shape = MaterialTheme.shapes.extraLarge,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 24.dp)
+                .padding(bottom = 20.dp)
+                .imePadding(),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("查找替换", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
+                IconButton(onClick = onDismiss) {
+                    Icon(Icons.Filled.Close, contentDescription = "关闭查找替换")
+                }
+            }
+            OutlinedTextField(
+                value = query,
+                onValueChange = onQueryChange,
+                label = { Text("查找") },
+                singleLine = true,
+                leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(Modifier.size(12.dp))
+            OutlinedTextField(
+                value = replacement,
+                onValueChange = onReplacementChange,
+                label = { Text("替换为") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(Modifier.size(12.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = if (matchCount == 0) "0 / 0" else "${activeIndex + 1} / $matchCount",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f),
+                )
+                FilterChip(
+                    selected = matchCase,
+                    onClick = onToggleMatchCase,
+                    label = { Text("区分大小写") },
+                    leadingIcon = if (matchCase) {
+                        { Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(18.dp)) }
+                    } else null,
+                )
+            }
+            Spacer(Modifier.size(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                IconButton(onClick = onPrev, enabled = matchCount > 0) {
+                    Icon(Icons.Filled.ArrowUpward, contentDescription = "上一处")
+                }
+                IconButton(onClick = onNext, enabled = matchCount > 0) {
+                    Icon(Icons.Filled.ArrowDownward, contentDescription = "下一处")
+                }
+                Spacer(Modifier.weight(1f))
+                TextButton(onClick = onReplace, enabled = matchCount > 0) { Text("替换") }
+                Button(onClick = onReplaceAll, enabled = matchCount > 0) { Text("全部替换") }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HistorySheet(
+    snapshots: List<SnapshotEntity>,
+    onPreview: (SnapshotEntity) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        shape = MaterialTheme.shapes.extraLarge,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+    ) {
+        HistorySheetContent(snapshots = snapshots, onPreview = onPreview, onDismiss = onDismiss)
+    }
+}
+
+/** 历史版本列表内容（也供截图测试直接渲染）。 */
+@Composable
+fun HistorySheetContent(
+    snapshots: List<SnapshotEntity>,
+    onPreview: (SnapshotEntity) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp).padding(bottom = 20.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("历史版本", style = MaterialTheme.typography.headlineSmall)
+                Text(
+                    "最近 ${snapshots.size} 条（最多保留 100 条）",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            IconButton(onClick = onDismiss) {
+                Icon(Icons.Filled.Close, contentDescription = "关闭历史版本")
+            }
+        }
+        Spacer(Modifier.size(12.dp))
+        if (snapshots.isEmpty()) {
+            EmptyState(
+                icon = Icons.Filled.History,
+                title = "还没有历史版本",
+                message = "在编辑页菜单里点「保存手动快照」，或等待自动快照。",
+            )
+        } else {
+            LazyColumn(Modifier.heightIn(max = 460.dp)) {
+                items(snapshots, key = { it.id }) { s ->
+                    ListItem(
+                        colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                        leadingContent = {
+                            Surface(
+                                shape = MaterialTheme.shapes.medium,
+                                color = MaterialTheme.colorScheme.secondaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                            ) {
+                                Icon(
+                                    Icons.Filled.History,
+                                    contentDescription = null,
+                                    modifier = Modifier.padding(8.dp).size(20.dp),
+                                )
                             }
-                            DividerLine()
-                        }
-                    }
+                        },
+                        headlineContent = {
+                            Text(
+                                "${snapshotReasonLabel(s.reason)} · ${s.wordCount} 字",
+                                style = MaterialTheme.typography.titleSmall,
+                            )
+                        },
+                        supportingContent = {
+                            Column {
+                                Text(formatLongDateTime(s.createdAt), style = MaterialTheme.typography.labelSmall)
+                                if (s.note.isNotBlank()) Text("备注：${s.note}", style = MaterialTheme.typography.bodySmall)
+                            }
+                        },
+                        trailingContent = {
+                            TextButton(onClick = { onPreview(s) }) { Text("预览") }
+                        },
+                    )
                 }
-            },
-            confirmButton = { TextButton(onClick = { historyOpen = false }) { Text("关闭") } },
-        )
+            }
+        }
     }
+}
 
-    previewSnapshot?.let { snap ->
-        AlertDialog(
-            onDismissRequest = { previewSnapshot = null },
-            title = { Text("${snapshotReasonLabel(snap.reason)} · ${formatDateTime(snap.createdAt)} · ${snap.wordCount} 字") },
-            text = { Text(snap.content, modifier = Modifier.height(320.dp).verticalScroll(rememberScrollState()), fontSize = 14.sp) },
-            confirmButton = {
-                TextButton(onClick = {
-                    scope.launch {
-                        val restored = vm.restoreSnapshot(snap.id, textFieldValue.text)
-                        if (restored != null) {
-                            history.clear()
-                            historyVersion++
-                            textFieldValue = TextFieldValue(restored, selection = TextRange(restored.length))
-                            previewSnapshot = null
-                            historyOpen = false
-                            message = "已恢复到所选版本；恢复前正文已自动保存为快照。"
-                        } else {
-                            message = "恢复失败：章节或快照不存在。"
-                        }
-                    }
-                }) { Text("恢复此版本") }
-            },
-            dismissButton = { TextButton(onClick = { previewSnapshot = null }) { Text("关闭") } },
-        )
-    }
-
-    if (manualOpen) {
-        var note by remember { mutableStateOf("") }
-        AlertDialog(
-            onDismissRequest = { manualOpen = false },
-            title = { Text("保存手动快照") },
-            text = {
-                OutlinedTextField(value = note, onValueChange = { note = it }, label = { Text("备注（可选）") }, modifier = Modifier.fillMaxWidth())
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    manualOpen = false
-                    scope.launch {
-                        vm.manualSnapshot(chapterId, textFieldValue.text, note)
-                        message = "已保存手动历史版本。"
-                    }
-                }) { Text("保存") }
-            },
-            dismissButton = { TextButton(onClick = { manualOpen = false }) { Text("取消") } },
-        )
-    }
-
-    if (renameOpen) {
-        var title by remember(chapter.title) { mutableStateOf(chapter.title) }
-        AlertDialog(
-            onDismissRequest = { renameOpen = false },
-            title = { Text("重命名章节") },
-            text = {
-                OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text("章节标题") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    renameOpen = false
-                    scope.launch { vm.renameChapter(chapterId, title) }
-                }) { Text("保存") }
-            },
-            dismissButton = { TextButton(onClick = { renameOpen = false }) { Text("取消") } },
-        )
-    }
-
-    formatPreview?.let { preview ->
-        val changed = countWords(preview) - countWords(textFieldValue.text)
-        AlertDialog(
-            onDismissRequest = { formatPreview = null },
-            title = { Text("一键排版预览") },
-            text = {
-                Column {
-                    Text("应用前会自动保存一条「排版前快照」，可用撤销恢复。字数变化：$changed", fontSize = 13.sp)
-                    Spacer(Modifier.height(8.dp))
-                    Text(preview.take(4000), modifier = Modifier.height(320.dp).verticalScroll(rememberScrollState()), fontSize = 14.sp)
+@Composable
+private fun FormatPreviewSheet(
+    previewText: String,
+    changedWords: Int,
+    onDismiss: () -> Unit,
+    onApply: () -> Unit,
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        shape = MaterialTheme.shapes.extraLarge,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+    ) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp).padding(bottom = 20.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("一键排版预览", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
+                IconButton(onClick = onDismiss) {
+                    Icon(Icons.Filled.Close, contentDescription = "关闭排版预览")
                 }
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    val formatted = preview
-                    formatPreview = null
-                    scope.launch {
-                        vm.snapshotBeforeFormat(chapterId, textFieldValue.text)
-                        history.record(textFieldValue)
-                        historyVersion++
-                        textFieldValue = TextFieldValue(formatted, selection = TextRange(formatted.length))
-                        vm.onEditorTextChanged(chapterId, formatted)
-                        vm.flushEditor()
-                        message = "已应用排版。"
-                    }
-                }) { Text("应用") }
-            },
-            dismissButton = { TextButton(onClick = { formatPreview = null }) { Text("取消") } },
-        )
+            }
+            Text(
+                "应用前会自动保存一条「排版前快照」，可用撤销恢复。字数变化：$changedWords",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.size(12.dp))
+            Surface(
+                shape = MaterialTheme.shapes.medium,
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                modifier = Modifier.fillMaxWidth().heightIn(max = 340.dp),
+            ) {
+                Text(
+                    previewText.take(4000),
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.padding(16.dp).verticalScroll(rememberScrollState()),
+                )
+            }
+            Spacer(Modifier.size(16.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                TextButton(onClick = onDismiss) { Text("取消") }
+                Spacer(Modifier.size(8.dp))
+                Button(onClick = onApply) { Text("应用排版") }
+            }
+        }
     }
-
-    message?.let { MessageDialog(title = "提示", message = it, onDismiss = { message = null }) }
 }
