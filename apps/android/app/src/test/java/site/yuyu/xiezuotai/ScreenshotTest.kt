@@ -326,6 +326,7 @@ private fun EditorSample(theme: String) {
         reloadTick = 0,
         snapshots = emptyList(),
         sync = sampleSync(pending = 0),
+        hasCredentials = true,
         snackbarHostState = SnackbarHostState(),
         actions = object : EditorActions {},
     )

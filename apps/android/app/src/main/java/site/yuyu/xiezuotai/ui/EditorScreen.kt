@@ -165,6 +165,7 @@ fun EditorScreen(
     val reloadTick by vm.editorReloadTick.collectAsState()
     val snapshots by vm.snapshots.collectAsState()
     val sync by vm.syncState.collectAsState()
+    val hasCreds by vm.hasCredentials.collectAsState()
     val scope = rememberCoroutineScope()
 
     val actions = remember(vm, messenger, onBack, onOpenSettings, scope) {
@@ -204,6 +205,7 @@ fun EditorScreen(
         reloadTick = reloadTick,
         snapshots = snapshots,
         sync = sync,
+        hasCredentials = hasCreds,
         snackbarHostState = messenger.hostState,
         actions = actions,
     )
@@ -375,6 +377,7 @@ fun EditorContent(
     reloadTick: Int,
     snapshots: List<SnapshotEntity>,
     sync: SyncUiState,
+    hasCredentials: Boolean,
     snackbarHostState: SnackbarHostState,
     actions: EditorActions,
 ) {
@@ -600,7 +603,7 @@ fun EditorContent(
                             Icon(
                                 imageVector = if (isSaved) Icons.Filled.CloudDone else Icons.Filled.Save,
                                 contentDescription = if (isSaved) "已保存到本机" else "待保存",
-                                tint = if (isSaved) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+                                tint = if (isSaved) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
                     }
@@ -681,7 +684,7 @@ fun EditorContent(
             SyncStatusBar(
                 sync = sync,
                 pending = pending,
-                hasCredentials = sync.hasCredentials,
+                hasCredentials = hasCredentials,
                 onSync = { actions.onSync() },
             )
             Row(

@@ -372,7 +372,7 @@ fun BookContent(
     val bodyWords = chapters.filter { it.kind == "body" }.sumOf { it.wordCount }
     val outlineWords = outlines.sumOf { it.wordCount }
     var outlineExpanded by rememberSaveable { mutableStateOf(true) }
-    var collapsedVolumes by rememberSaveable { mutableStateOf(setOf<String>()) }
+    var collapsedVolumes by remember { mutableStateOf(setOf<String>()) }
 
     Scaffold(
         modifier = Modifier.fillMaxSize().nestedScroll(scrollBehavior.nestedScrollConnection),
