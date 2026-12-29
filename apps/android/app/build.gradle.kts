@@ -1,6 +1,5 @@
 plugins {
     id("com.android.application")
-    id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
     id("com.google.devtools.ksp")
 }
@@ -10,12 +9,12 @@ val requestedTasks = gradle.startParameter.taskNames
 
 android {
     namespace = "site.yuyu.xiezuotai"
-    compileSdk = 36
+    compileSdk = 37
 
     defaultConfig {
         applicationId = "site.yuyu.xiezuotai"
         minSdk = 26
-        targetSdk = 36
+        targetSdk = 37
         versionCode = (project.findProperty("versionCode") as String?)?.toIntOrNull() ?: 1
         versionName = (project.findProperty("versionName") as String?) ?: "0.3.0-dev"
     }
@@ -48,9 +47,6 @@ android {
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
-    }
-    kotlinOptions {
-        jvmTarget = "17"
     }
     buildFeatures {
         compose = true
