@@ -195,7 +195,7 @@ function applyChapter(db, mut, device, now) {
     const nextTitle = title;
     const normalContent = content;
     const revision = existing.revision + 1;
-    db.prepare(`UPDATE chapters SET volume_id = ?, title = ?, content = ?, kind = ?, sort_order = ?, word_count = ?, revision = ?, updated_at = ?, updated_by_device_id = ? WHERE id = ?`)
+    db.prepare(`UPDATE chapters SET volume_id = ?, title = ?, content = ?, kind = ?, sort_order = ?, word_count = ?, revision = ?, updated_at = ?, updated_by_device_id = ?, deleted_at = NULL WHERE id = ?`)
       .run(nextVolumeId, nextTitle, normalContent, nextKind, payload.sortOrder !== undefined ? int(payload.sortOrder, existing.sort_order) : existing.sort_order,
         countWords(normalContent), revision, now, device.id, id);
     addChange(db, 'chapter', id, revision, 'upsert', device.id, now);
@@ -260,7 +260,7 @@ function applyVolume(db, mut, device, now) {
     const nextTitle = payload.title !== undefined ? str(payload.title, 'title', 500) : existing.title;
     const nextSort = payload.sortOrder !== undefined ? int(payload.sortOrder, existing.sort_order) : existing.sort_order;
     const revision = existing.revision + 1;
-    db.prepare('UPDATE volumes SET title = ?, sort_order = ?, revision = ?, updated_at = ?, updated_by_device_id = ? WHERE id = ?')
+    db.prepare('UPDATE volumes SET title = ?, sort_order = ?, revision = ?, updated_at = ?, updated_by_device_id = ?, deleted_at = NULL WHERE id = ?')
       .run(nextTitle, nextSort, revision, now, device.id, id);
     addChange(db, 'volume', id, revision, 'upsert', device.id, now);
     return { clientMutationId: mut.clientMutationId, status: 'applied', entityType: 'volume', entityId: id, revision, updatedAt: now };
@@ -314,7 +314,7 @@ function applyBook(db, mut, device, now) {
     const nextIntro = payload.intro !== undefined ? str(payload.intro, 'intro', 50_000) : existing.intro;
     const nextSort = payload.sortOrder !== undefined ? int(payload.sortOrder, existing.sort_order) : existing.sort_order;
     const revision = existing.revision + 1;
-    db.prepare('UPDATE books SET title = ?, author = ?, intro = ?, sort_order = ?, revision = ?, updated_at = ?, updated_by_device_id = ? WHERE id = ?')
+    db.prepare('UPDATE books SET title = ?, author = ?, intro = ?, sort_order = ?, revision = ?, updated_at = ?, updated_by_device_id = ?, deleted_at = NULL WHERE id = ?')
       .run(nextTitle, nextAuthor, nextIntro, nextSort, revision, now, device.id, id);
     addChange(db, 'book', id, revision, 'upsert', device.id, now);
     return { clientMutationId: mut.clientMutationId, status: 'applied', entityType: 'book', entityId: id, revision, updatedAt: now };

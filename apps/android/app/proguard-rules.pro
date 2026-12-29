@@ -1,0 +1,5 @@
+-keep class site.yuyu.xiezuotai.data.** { *; }
+-keep class site.yuyu.xiezuotai.domain.** { *; }
+-dontwarn okhttp3.**
+-dontwarn okio.**
+-dontwarn org.conscrypt.**
