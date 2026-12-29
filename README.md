@@ -1,13 +1,13 @@
 # 写作台（writing-desk）
 
-私有、本地优先的写作应用：**Web PWA + 自建同步服务**。手机和电脑可以各写各的、离线也能写，联网后同步到自己的服务器；中文纯文本编辑器、历史版本、字数统计、查找替换、一键排版、TXT/DOCX/PDF 导出与全量备份/恢复。
+私有、本地优先的写作应用：**Web PWA + 自建同步服务 + Android 原生 App**。手机和电脑可以各写各的、离线也能写，联网后同步到自己的服务器；中文纯文本编辑器、历史版本、字数统计、查找替换、一键排版、TXT/DOCX/PDF 导出与全量备份/恢复。
 
 - **Phase 1 状态（2026-12-29）**：服务端 + Web PWA + 同步已完成并部署。
-- **Android 原生端（Kotlin + Jetpack Compose）**：Phase 2，尚未开始；本文末尾保留计划说明。
+- **Android 原生端（Kotlin + Jetpack Compose）**：Phase 2 已交付源码与签名 Release（`apps/android`，见下文「Android 原生端」）。
 - **线上地址**：<https://deepseek-harness-yuyu.site/write/>（**沿用站点现有 nginx basic auth**，与 `/dsh` 同一账号密码；没有第二层 App 令牌/Cookie）。
 - **数据归属**：浏览器 IndexedDB + 自有服务器 SQLite（`/var/lib/write/write.db`）；不接入第三方服务，不复制任何第三方产品的代码、名称、图标或界面。
 
-## 功能（Phase 1 已交付）
+## 功能（Phase 1 Web / Phase 2 Android 已交付）
 
 - 书架、作品/卷/章/大纲管理（新建、重命名、上下移动、跨卷移动、软删除到回收站、恢复）
 - CodeMirror 6 纯文本编辑器：中文输入法组合输入、自动保存（约 600ms debounce + 隐藏/离开强制落盘）、刷新/重开恢复最后章节
@@ -36,8 +36,10 @@
 │   └── test/acceptance.test.js
 ├── 00-功能清单.md / 00-验收清单-P0.md / 01-数据模型与接口.md / 03-技术栈与构建.md
 ├── 02-原型/                  # Phase 0 静态原型
+├── apps/android/             # Kotlin + Jetpack Compose 原生 App（Room/DataStore/OkHttp）
+│   └── app/src/main/java/site/yuyu/xiezuotai/  # data/domain/net/ui
 ├── docs/evidence/            # Phase 1 截图与测试日志（见该目录说明）
-└── .github/workflows/ci.yml # GitHub Actions：pnpm install + web build + 服务端/Web 测试
+└── .github/workflows/        # ci.yml（Web/Server）、android-ci.yml、android-release.yml
 ```
 
 ## 本地运行与测试
@@ -57,6 +59,22 @@ pnpm --filter @writing-desk/server start
 ```
 
 `server` 默认读取 `server/data/write.db`（测试可用 `WRITE_DB_PATH=/tmp/xzt-test.db`）；`WRITE_PORT`、`WRITE_HOST`、`WRITE_BACKUP_DIR`、`WRITE_WEB_DIR` 可覆盖。
+
+## Android 原生端（Phase 2，2026-12-29 已交付）
+
+- **仓库位置**：`apps/android`。**包名 / applicationId**：`site.yuyu.xiezuotai`。**minSdk 26**，`compileSdk = targetSdk = 36`（Android 16；vivo X Fold3 可安装运行）。**versionName** 当前 `0.2.0`。
+- **技术栈**：Kotlin 2.1.20 + Jetpack Compose / Material 3（蓝灰配色，原创界面与书本内联图标）、Room 2.7.1（books/volumes/chapters/snapshots/settings/conflicts/outbox/meta/daily_stats）、DataStore（设备 ID/名、服务器地址、上次位置）、OkHttp 4.12（`Authorization: Basic ...`）。**不使用 WebView / Capacitor 套壳**。
+- **编辑器**：Compose `BasicTextField` + `TextFieldValue`，IME composition 期间不回写/不重置选区；800ms 防抖自动保存 + 切后台（`onStop`）即时落盘；自建 100 步撤销/重做栈；查找替换高亮与下一处/替换/全部替换；一键排版预览（先落 `beforeFormat` 快照，可撤销）；快捷标点/角色名插入光标处；首行缩进为编辑态视觉前缀，不改正文。
+- **功能**：书架/卷/章/大纲增删改、上下移动、跨卷移动、软删除与回收站恢复；自动快照（每章最近 100 条、manual 不删）、恢复前快照、快照查看/恢复；字数（本章/全书正文/大纲）/今日新增/码字速度（口径同 Web/服务端）；主题/字体/字号/行距/段距/首行缩进；离线 TXT 本地生成（保存到本机或分享，SAF + FileProvider）；DOCX/PDF 与全量备份走服务端 API；备份 ZIP 导入；同步 outbox / revision / baseRevision / deviceId / 墓碑 / 冲突保留双份与三选（keep_both / use_copy / keep_server），离线可写、前台联网自动同步+手动同步。
+- **认证**：只用站点现有 nginx basic auth 一层，不新增第二层令牌/Cookie。设置页填写站点账号密码，使用 **Android Keystore AES-GCM** 加密后仅存本机私有 SharedPreferences 密文；日志与错误信息不打印账号、密码、请求头或正文；可一键清除凭据。
+- **权限清单**：`android.permission.INTERNET`；另有 AndroidX 自动合入的 `site.yuyu.xiezuotai.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION`（签名级自定义权限，用于 AndroidX 内部 receiver），无存储/位置/通讯录等危险权限。
+- **CI 与出包**：
+  - `.github/workflows/android-ci.yml`：push/PR 运行 `:app:testDebugUnitTest`、`:app:lintDebug`、`:app:assembleDebug`。
+  - `.github/workflows/android-release.yml`：tag `android-v*` 或手动触发（`workflow_dispatch`）；`versionName` 取输入或 tag，`versionCode = 10000 + run_number × 100 + run_attempt`（本次 10101，**严格递增、可覆盖安装**）；PKCS12 签名 keystore 由 repo secrets 注入（`ANDROID_KEYSTORE_BASE64`、`ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_PASSWORD`、`ANDROID_KEY_ALIAS`），keystore 与密码**不在仓库**；`apksigner verify` 与 `aapt2` 权限检查通过后发布到 GitHub Release。
+  - 本地/CI 构建命令：`cd apps/android && gradle :app:assembleDebug`；release 需 env `ANDROID_KEYSTORE_PATH` 等（`gradle :app:assembleRelease -PversionCode=... -PversionName=...`）。
+- **已发布**：Release tag `android-v0.2.0`（prerelease）<https://github.com/Aaron-maxx/writing-desk/releases/tag/android-v0.2.0>；APK 文件名 `writing-desk-0.2.0-10101.apk`，大小 **1,588,210 bytes**，sha256 **`727cab5d1312133bafa686434336200b5205a7f0a8c94d64fd89c3c9a3d4783d`**；签名方案 APK v2 验证通过，`package: site.yuyu.xiezuotai versionCode=10101 versionName=0.2.0`。
+- **下载**：Release 直链（国内可加镜像前缀）：`https://github.com/Aaron-maxx/writing-desk/releases/download/android-v0.2.0/writing-desk-0.2.0-10101.apk`；实测可用镜像 `https://gh-proxy.com/` + 直链、`https://ghproxy.net/` + 直链（`ghfast.top` 实测不可用）。
+- **验收限制**：本机无真机/模拟器/Android SDK，因此「安装启动、冷启动 <1.5s、真实中文 IME、切后台/杀进程恢复、与 Web 双端同步冲突、TXT 分享到其他 App」需主人在 vivo X Fold3 真机按 Phase 2 报告的真机验收步骤确认；本环境已完成编译、Lint、JVM 单测（F2/F3/F4 文本逻辑 5 条）、Release 构建与签名/Manifest 校验。
 
 ### 验收黄金夹具
 
@@ -149,7 +167,7 @@ systemctl start write-backup.service
 
 ## 已知限制 / 未完成（如实记录）
 
-1. **Android 原生端**（Kotlin + Compose、Room/DataStore、Ktor/OkHttp、GitHub Actions `versionCode` 递增、minSdk 26）尚未开始；本仓库只包含 Phase 2 计划文档，没有 Android 模块/签名/APK。
+1. **Android 真机未测**：源码、签名 Release 与 CI 已交付（见「Android 原生端」），但本机无 Android 真机/模拟器：安装启动、冷启动 <1.5s、真实中文输入法（拼音组合/删改/长按选词）、杀进程恢复、Web↔Android 双端同步与冲突、TXT 通过 Intent/SAF 分享、Keystore 实际解密流程均未在本环境执行；需主人真机验收。Android 端当前仅前台进程内自动同步（每 20s 轮询 + 保存后 1.8s 触发），未接入 WorkManager 后台同步（P1-08）。
 2. **真实设备/真实输入法**：本机无 Android 真机；中文 IME 用 Chromium CDP 合成事件验证（非 Windows/macOS/手机真实拼音输入法），Web 移动端仅用 Playwright 390×844 视口验证，未做真实手机键盘弹起录屏。
 3. **WPS/Word 实开**：本机无 WPS/Word/LibreOffice；DOCX 通过合法 zip、`document.xml` 文本与字符数（24）验证，未在 WPS/Word 中实际打开；建议主人用 WPS/Word 打开 `docs/evidence/` 里的 F4 DOCX 样例确认一次。
 4. **PDF 视觉**：已用 `pypdf` 验证 2 页与中文可提取，未逐页像素级目检版式（可用 `office`/PDF 查看器另行确认）。
@@ -160,13 +178,14 @@ systemctl start write-backup.service
 9. **GitHub Actions**：CI 配置已写入仓库；首次 push 后的 Actions 运行结果取决于 token/仓库权限与 GitHub 可用性（若未能触发/读取，会如实报告）。
 10. **备份保留策略**：每日备份保留 14 天 + 每月 1 份共 6 个月；回收站不过期；自动快照每章最近 100 条、手动快照不自动删；monthly 逻辑按 00 文档实现。
 
-## Phase 2 Android 计划（尚未实施）
+## Android 实现说明与已知限制
 
-- 仓库：`Aaron-maxx/writing-desk` 增加 `android/` 模块；Kotlin + Jetpack Compose（Material 3 蓝灰）、Room/DataStore、Ktor/OkHttp、Keystore 加密保存 basic auth 凭据、minSdk 26。
-- 同步：复用 `/write/api/sync/pull|push` 协议（outbox、revision/baseRevision、墓碑、冲突保留双份）；`Authorization: Basic ...` 请求头，不在日志打印凭据。
-- 编辑器：原生 Compose 纯文本编辑 + 中文 IME composition 处理（组合中不写库、提交后保存），本地自动保存；离线 TXT 本地导出，DOCX/PDF/备份走服务端。
-- CI：GitHub Actions 每次构建递增 `versionCode`，产出可覆盖安装的 APK；签名密钥不入仓库（Secrets 注入）。
-- 验收：按 `00-验收清单-P0.md` 中 Android 可执行项（冷启动 <1.5s、IME、双端冲突、覆盖安装等）在真机/模拟器执行。
+- 架构：`data/`（Room 实体/DAO/数据库、DataStore、Keystore 凭据、`WritingRepository` 负责 outbox 推送/拉取/epoch 重拉/墓碑恢复/快照/导出备份）、`domain/`（与 Web/服务端一致的字数、排版、`txt-v1` 导出、时间工具）、`net/`（OkHttp + basic auth，401 统一提示，不打印凭据）、`ui/`（Bookshelf/Book/Editor/Settings/Conflicts/ExportBackup + 主题）。
+- 编辑器：`BasicTextField` 不拦截 IME composition；`onValueChange` 只更新本地 `TextFieldValue`，文本变化才触发 800ms 防抖写库；`onStop`/`onDispose`/返回时在 ViewModel scope 落盘；同步前先 flush；外部拉取的新内容仅在无未保存输入且无 outbox 时刷新编辑器，避免覆盖草稿。
+- 冲突：客户端推送 stale `baseRevision` 时，服务端保留主章节并生成「冲突副本」章节与 conflict 记录；客户端接收 current/copy 并入库；冲突页可查看两版并选择三种处理。**不静默覆盖、不永久删除任何一版文字**。
+- 回收站：删除=墓碑；未同步过的本地新记录直接清除；恢复用当前 `baseRevision` upsert。服务端 `sync.js` 在本轮同步修复：章节/卷/书 `upsert` 匹配 revision 时清除 `deleted_at`（新增 `server/test/restore.test.js` 覆盖）。
+- 已知差异（P1/后续）：历史版本对比（diff）未做（仅有预览/恢复）；WorkManager 后台同步未做；段间距在 Android 编辑态为近似显示（`lineHeight + 0.5×paragraphSpacing`）；PDF/DOCX 不在本地生成；导出/备份与冲突处理需要联网；同步队列在 App 进程存活时自动重试。
+- 签名密钥：本机备份在 `/root/backups/android-signing-20261229-214936/`（0700/0600，含 README 与回滚说明），未入库；丢失将无法覆盖升级已安装 App，请主人离线妥善保管。
 
 ## 许可与字体
 
