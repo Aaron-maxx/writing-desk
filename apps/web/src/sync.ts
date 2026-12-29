@@ -1,0 +1,389 @@
+import {
+  db, getLocalMeta, setLocalMeta, nowIso, newId,
+} from './db';
+import type { Book, Chapter, Conflict, OutboxEntry, SettingRow, Snapshot, Volume } from './types';
+
+export interface DeviceInfo { deviceId: string; deviceName: string; platform: string }
+export interface SyncResult {
+  ok: boolean;
+  offline?: boolean;
+  error?: string;
+  pushed?: number;
+  pulled?: number;
+  conflicts?: number;
+  changedChapters?: string[];
+  settingsChanged?: boolean;
+  epochReset?: boolean;
+}
+
+const DEVICE_ID_KEY = 'writingdesk.deviceId';
+const DEVICE_NAME_KEY = 'writingdesk.deviceName';
+
+export function getDeviceInfo(): DeviceInfo {
+  let deviceId = '';
+  let deviceName = '';
+  try {
+    deviceId = localStorage.getItem(DEVICE_ID_KEY) || '';
+    deviceName = localStorage.getItem(DEVICE_NAME_KEY) || '';
+    if (!deviceId) {
+      deviceId = newId();
+      localStorage.setItem(DEVICE_ID_KEY, deviceId);
+    }
+  } catch {
+    if (!deviceId) deviceId = newId();
+  }
+  const ua = typeof navigator !== 'undefined' ? navigator.userAgent : '';
+  const platform = /Android/i.test(ua) ? 'android' : (/iPhone|iPad|iPod/i.test(ua) ? 'ios' : (/Mac/i.test(ua) ? 'mac' : (/Windows/i.test(ua) ? 'windows' : 'linux')));
+  if (!deviceName) {
+    const label = platform === 'android' ? 'Android 浏览器' : platform === 'ios' ? 'iOS 浏览器' : platform === 'mac' ? 'Mac 浏览器' : platform === 'windows' ? 'Windows 浏览器' : 'Linux 浏览器';
+    deviceName = `Web · ${label}`;
+    try { localStorage.setItem(DEVICE_NAME_KEY, deviceName); } catch { /* ignore */ }
+  }
+  return { deviceId, deviceName, platform: 'web' };
+}
+
+export function setDeviceName(name: string): void {
+  try { localStorage.setItem(DEVICE_NAME_KEY, name.slice(0, 80)); } catch { /* ignore */ }
+}
+
+export function apiUrl(path: string): string {
+  const clean = path.replace(/^\/+/, '');
+  return new URL(`api/${clean}`, document.baseURI).toString();
+}
+
+export class ApiError extends Error {
+  code: string;
+  status: number;
+  constructor(message: string, code = 'internal', status = 500) {
+    super(message);
+    this.code = code;
+    this.status = status;
+  }
+}
+
+async function readError(res: Response): Promise<ApiError> {
+  let code = 'http-error';
+  let message = `请求失败（HTTP ${res.status}）`;
+  try {
+    const data = await res.json() as { error?: { code?: string; message?: string } };
+    if (data?.error?.code) code = data.error.code;
+    if (data?.error?.message) message = data.error.message;
+  } catch { /* ignore */ }
+  if (res.status === 401) {
+    code = 'unauthorized';
+    message = '需要站点密码验证（浏览器 basic auth）';
+  }
+  return new ApiError(message, code, res.status);
+}
+
+async function fetchJson<T = any>(path: string, init?: RequestInit): Promise<T> {
+  let res: Response;
+  try {
+    res = await fetch(apiUrl(path), {
+      credentials: 'same-origin',
+      ...init,
+      headers: { 'Content-Type': 'application/json', ...(init?.headers || {}) },
+    });
+  } catch {
+    throw new ApiError('无法连接服务器（离线或网络错误）', 'network', 0);
+  }
+  if (!res.ok) throw await readError(res);
+  return await res.json() as T;
+}
+
+let syncPromise: Promise<SyncResult> | null = null;
+
+export function syncNow(): Promise<SyncResult> {
+  if (syncPromise) return syncPromise;
+  const run = (async (): Promise<SyncResult> => {
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      return { ok: false, offline: true, error: '当前离线，改动已保存在本机，联网后自动同步' };
+    }
+    const device = getDeviceInfo();
+    try {
+      const pushedInfo = await pushOutbox(device);
+      const pulledInfo = await pullAll(device);
+      await setLocalMeta('lastSyncAt', nowIso());
+      const conflicts = (await db.conflicts.toArray()).filter((c) => !c.resolvedAt).length;
+      return {
+        ok: true,
+        pushed: pushedInfo.count,
+        pulled: pulledInfo.count,
+        conflicts,
+        changedChapters: pulledInfo.changedChapters,
+        settingsChanged: pulledInfo.settingsChanged || pushedInfo.settingsChanged,
+        epochReset: pulledInfo.epochReset,
+      };
+    } catch (err) {
+      const message = err instanceof Error ? err.message : '同步失败';
+      return { ok: false, error: message };
+    }
+  })();
+  syncPromise = run;
+  run.finally(() => { if (syncPromise === run) syncPromise = null; });
+  return run;
+}
+
+async function clearLocalEntities(): Promise<void> {
+  await db.transaction('rw', [db.books, db.volumes, db.chapters, db.snapshots, db.settings, db.conflicts], async () => {
+    await Promise.all([
+      db.books.clear(), db.volumes.clear(), db.chapters.clear(),
+      db.snapshots.clear(), db.settings.clear(), db.conflicts.clear(),
+    ]);
+  });
+}
+
+async function applyPullChanges(changes: any[]): Promise<{ changedChapters: Set<string>; settingsChanged: boolean; count: number }> {
+  const changedChapters = new Set<string>();
+  let settingsChanged = false;
+  let count = 0;
+  await db.transaction('rw', [db.books, db.volumes, db.chapters, db.snapshots, db.settings, db.conflicts, db.outbox], async () => {
+    const outbox = await db.outbox.toArray();
+    const pending = new Set(outbox.map((e) => `${e.entityType}:${e.entityId}`));
+    for (const ch of changes) {
+      const type = ch.entityType as string;
+      const id = ch.entityId as string;
+      if (!type || !id) continue;
+      if (pending.has(`${type}:${id}`)) continue; // 本地有未推送草稿：保留本地，推送时由服务端判定冲突
+      const data = ch.data;
+      if (!data) continue;
+      count++;
+      if (type === 'book') {
+        const row: Book = { ...(data as Book), dirty: 0, baseRevision: Number(data.revision) || 0 };
+        await db.books.put(row);
+      } else if (type === 'volume') {
+        const row: Volume = { ...(data as Volume), dirty: 0, baseRevision: Number(data.revision) || 0 };
+        await db.volumes.put(row);
+      } else if (type === 'chapter') {
+        const row: Chapter = { ...(data as Chapter), dirty: 0, baseRevision: Number(data.revision) || 0 };
+        await db.chapters.put(row);
+        changedChapters.add(row.id);
+      } else if (type === 'snapshot') {
+        const row: Snapshot = { ...(data as Snapshot), dirty: 0 };
+        await db.snapshots.put(row);
+      } else if (type === 'setting') {
+        const row: SettingRow = { ...(data as SettingRow), dirty: 0, baseRevision: Number(data.revision) || 0 };
+        await db.settings.put(row);
+        settingsChanged = true;
+      } else if (type === 'conflict') {
+        await db.conflicts.put(data as Conflict);
+      }
+    }
+  });
+  return { changedChapters, settingsChanged, count };
+}
+
+async function pullAll(device: DeviceInfo): Promise<{ count: number; changedChapters: string[]; settingsChanged: boolean; epochReset: boolean }> {
+  let cursor = Number((await getLocalMeta('cursor')) || '0');
+  let localEpoch = await getLocalMeta('epoch');
+  let total = 0;
+  const changed = new Set<string>();
+  let settingsChanged = false;
+  let epochReset = false;
+  const limit = 500;
+  for (let guard = 0; guard < 500; guard++) {
+    const query = `sync/pull?since=${cursor}&limit=${limit}&deviceId=${encodeURIComponent(device.deviceId)}&deviceName=${encodeURIComponent(device.deviceName)}`;
+    const res = await fetchJson<any>(query, { method: 'GET' });
+    const serverEpoch = String(res.epoch || '');
+    if (serverEpoch && serverEpoch !== localEpoch) {
+      // 服务端备份导入 / 整库恢复换了 epoch：清空本地非 dirty 数据，从 0 全量重拉。
+      await clearLocalEntities();
+      cursor = 0;
+      localEpoch = serverEpoch;
+      await setLocalMeta('epoch', serverEpoch);
+      await setLocalMeta('cursor', '0');
+      epochReset = true;
+      continue;
+    }
+    if (!localEpoch && serverEpoch) {
+      localEpoch = serverEpoch;
+      await setLocalMeta('epoch', serverEpoch);
+    }
+    const changes = Array.isArray(res.changes) ? res.changes : [];
+    if (changes.length) {
+      const applied = await applyPullChanges(changes);
+      total += applied.count;
+      applied.changedChapters.forEach((id) => changed.add(id));
+      if (applied.settingsChanged) settingsChanged = true;
+    }
+    const next = Number(res.nextSeq);
+    if (Number.isFinite(next)) {
+      cursor = next;
+      await setLocalMeta('cursor', String(cursor));
+    }
+    if (!res.hasMore) break;
+  }
+  return { count: total, changedChapters: [...changed], settingsChanged, epochReset };
+}
+
+async function pushOutbox(device: DeviceInfo): Promise<{ count: number; settingsChanged: boolean }> {
+  const all = (await db.outbox.toArray()).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  let pushed = 0;
+  let settingsChanged = false;
+  for (let i = 0; i < all.length; i += 200) {
+    const batch = all.slice(i, i + 200);
+    const mutations = batch.map((e) => ({
+      clientMutationId: e.clientMutationId,
+      entityType: e.entityType,
+      entityId: e.entityId,
+      action: e.action,
+      baseRevision: e.baseRevision,
+      payload: e.payload,
+    }));
+    const res = await fetchJson<any>('sync/push', {
+      method: 'POST',
+      body: JSON.stringify({ deviceId: device.deviceId, deviceName: device.deviceName, platform: device.platform, mutations }),
+    });
+    const results = Array.isArray(res.results) ? res.results : [];
+    const sc = await handlePushResults(batch, results);
+    pushed += sc.applied;
+    if (sc.settingsChanged) settingsChanged = true;
+  }
+  return { count: pushed, settingsChanged };
+}
+
+async function removeOutboxIfUnchanged(entry: OutboxEntry): Promise<boolean> {
+  const current = await db.outbox.get(entry.clientMutationId);
+  if (!current) return true;
+  if (JSON.stringify(current.payload) !== JSON.stringify(entry.payload) || current.action !== entry.action) {
+    return false; // 推送期间本地又改了：保留队列，下次再推（可能再产生一次冲突副本，不丢字）
+  }
+  await db.outbox.delete(entry.clientMutationId);
+  return true;
+}
+
+async function handlePushResults(batch: OutboxEntry[], results: any[]): Promise<{ applied: number; settingsChanged: boolean }> {
+  let applied = 0;
+  let settingsChanged = false;
+  const byId = new Map(batch.map((e) => [e.clientMutationId, e]));
+  for (const r of results) {
+    const sent = byId.get(r.clientMutationId);
+    if (!sent) continue;
+    if (r.status === 'rejected') {
+      // 校验失败无法靠重试恢复；移除队列避免阻塞后续保存（正文草稿仍在本机，可修正后再次保存）
+      await db.outbox.delete(sent.clientMutationId);
+      continue;
+    }
+    const isConflict = Boolean(r.conflict) || Boolean(r.reason);
+    if (!isConflict) {
+      // applied / duplicate（普通）
+      const removed = await removeOutboxIfUnchanged(sent);
+      if (!removed) continue;
+      if (typeof r.revision === 'number' && r.entityType !== 'snapshot') {
+        const baseRev = r.revision;
+        if (sent.entityType === 'book') {
+          const row = await db.books.get(sent.entityId); if (row) await db.books.put({ ...row, revision: r.revision, baseRevision: baseRev, updatedAt: r.updatedAt || row.updatedAt, dirty: 0 });
+        } else if (sent.entityType === 'volume') {
+          const row = await db.volumes.get(sent.entityId); if (row) await db.volumes.put({ ...row, revision: r.revision, baseRevision: baseRev, updatedAt: r.updatedAt || row.updatedAt, dirty: 0 });
+        } else if (sent.entityType === 'chapter') {
+          const row = await db.chapters.get(sent.entityId); if (row) await db.chapters.put({ ...row, revision: r.revision, baseRevision: baseRev, updatedAt: r.updatedAt || row.updatedAt, dirty: 0 });
+        } else if (sent.entityType === 'setting') {
+          const row = await db.settings.get(sent.entityId); if (row) await db.settings.put({ ...row, revision: r.revision, baseRevision: baseRev, updatedAt: r.updatedAt || row.updatedAt, dirty: 0 });
+          settingsChanged = true;
+        }
+      } else if (sent.entityType === 'snapshot') {
+        const row = await db.snapshots.get(sent.entityId); if (row) await db.snapshots.put({ ...row, dirty: 0 });
+      }
+      applied++;
+      continue;
+    }
+    // conflict：不覆盖本地未确认的更新；按服务端返回保留当前主记录与冲突副本。
+    if (r.conflict && r.conflict.id) {
+      const removed = await removeOutboxIfUnchanged(sent);
+      if (removed) {
+        if (r.current) {
+          if (sent.entityType === 'chapter') {
+            const cur = r.current as Chapter;
+            await db.chapters.put({ ...cur, dirty: 0, baseRevision: Number(cur.revision) || 0 });
+          } else if (sent.entityType === 'book') {
+            const cur = r.current as Book;
+            await db.books.put({ ...cur, dirty: 0, baseRevision: Number(cur.revision) || 0 });
+          } else if (sent.entityType === 'volume') {
+            const cur = r.current as Volume;
+            await db.volumes.put({ ...cur, dirty: 0, baseRevision: Number(cur.revision) || 0 });
+          }
+        }
+        if (r.copy) {
+          const copy = r.copy as Chapter;
+          await db.chapters.put({ ...copy, dirty: 0, baseRevision: Number(copy.revision) || 0 });
+        }
+        if (r.conflict) await db.conflicts.put(r.conflict as Conflict);
+      }
+      applied++;
+      continue;
+    }
+    // 非章节实体 / setting 的冲突：更新本地为服务端最新，移除 outbox
+    const removed = await removeOutboxIfUnchanged(sent);
+    if (!removed) continue;
+    if (r.current) {
+      if (sent.entityType === 'setting') {
+        const cur = r.current as SettingRow;
+        await db.settings.put({ ...cur, dirty: 0, baseRevision: Number(cur.revision) || 0 });
+        settingsChanged = true;
+      } else if (sent.entityType === 'book') {
+        const cur = r.current as Book;
+        await db.books.put({ ...cur, dirty: 0, baseRevision: Number(cur.revision) || 0 });
+      } else if (sent.entityType === 'volume') {
+        const cur = r.current as Volume;
+        await db.volumes.put({ ...cur, dirty: 0, baseRevision: Number(cur.revision) || 0 });
+      }
+    }
+    applied++;
+  }
+  return { applied, settingsChanged };
+}
+
+export async function resolveConflictRemote(conflictId: string, resolution: 'keep_both' | 'use_copy' | 'keep_server'): Promise<void> {
+  const device = getDeviceInfo();
+  await fetchJson(`conflicts/${encodeURIComponent(conflictId)}/resolve`, {
+    method: 'POST',
+    body: JSON.stringify({ resolution, deviceId: device.deviceId, deviceName: device.deviceName }),
+  });
+}
+
+export async function fetchServerExport(bookId: string, format: 'txt' | 'docx' | 'pdf', options: Record<string, boolean>): Promise<{ blob: Blob; filename: string; sha256: string | null }> {
+  let res: Response;
+  try {
+    res = await fetch(apiUrl('export'), {
+      method: 'POST', credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ bookId, format, options }),
+    });
+  } catch { throw new ApiError('无法连接服务器（导出需要联网）', 'network', 0); }
+  if (!res.ok) throw await readError(res);
+  const blob = await res.blob();
+  const cd = res.headers.get('Content-Disposition') || '';
+  let filename = `export.${format}`;
+  const m = /filename\*=UTF-8''([^;]+)/i.exec(cd);
+  if (m) { try { filename = decodeURIComponent(m[1]); } catch { /* ignore */ } }
+  return { blob, filename, sha256: res.headers.get('X-Content-SHA256') };
+}
+
+export async function fetchBackupExport(): Promise<{ blob: Blob; filename: string }> {
+  let res: Response;
+  try {
+    res = await fetch(apiUrl('backup/export'), { method: 'GET', credentials: 'same-origin' });
+  } catch { throw new ApiError('无法连接服务器（备份导出需要联网）', 'network', 0); }
+  if (!res.ok) throw await readError(res);
+  const blob = await res.blob();
+  const cd = res.headers.get('Content-Disposition') || '';
+  let filename = '写作台备份.zip';
+  const m = /filename\*=UTF-8''([^;]+)/i.exec(cd);
+  if (m) { try { filename = decodeURIComponent(m[1]); } catch { /* ignore */ } }
+  return { blob, filename };
+}
+
+export async function uploadBackupImport(file: File): Promise<any> {
+  const form = new FormData();
+  form.append('file', file);
+  let res: Response;
+  try {
+    res = await fetch(apiUrl('backup/import'), { method: 'POST', credentials: 'same-origin', body: form });
+  } catch { throw new ApiError('无法连接服务器（备份导入需要联网）', 'network', 0); }
+  if (!res.ok) throw await readError(res);
+  return res.json();
+}
+
+export async function listRecentConflictCount(): Promise<number> {
+  return db.conflicts.filter((c) => !c.resolvedAt).count();
+}

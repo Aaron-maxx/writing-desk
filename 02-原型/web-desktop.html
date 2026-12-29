@@ -1,0 +1,784 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>写作台 · 桌面 Web 线框（1280×800）</title>
+<style>
+  :root{
+    --page:#e8e8e2; --frame-bg:#f6f3ea; --surface:#fffdf8; --surface-2:#f1ede2;
+    --ink:#24221d; --ink-2:#5d594f; --ink-3:#8b8578; --line:#e2dccd; --line-2:#d5cebc;
+    --accent:#2f6656; --accent-ink:#214a3e; --accent-soft:#dcebe3;
+    --warn:#9a651d; --warn-soft:#f8ecd6; --danger:#a14637; --danger-soft:#f7e0db;
+    --shadow:0 18px 40px rgba(40,35,25,.16);
+    --editor-font-size:18px; --editor-line-height:1.8; --editor-width:720px; --editor-font:"ui-sans-serif","PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans SC",sans-serif;
+  }
+  #appFrame[data-theme="night"]{
+    --frame-bg:#15171a; --surface:#1e2125; --surface-2:#262a2f;
+    --ink:#e9e4d8; --ink-2:#b0aa9d; --ink-3:#817b70; --line:#2e3338; --line-2:#3a4047;
+    --accent:#8ab9a7; --accent-ink:#a9d3c3; --accent-soft:#263b35;
+    --warn:#e0ad63; --warn-soft:#3a2f1f; --danger:#e28e7f; --danger-soft:#3c2724;
+    --shadow:0 18px 40px rgba(0,0,0,.45);
+  }
+  #appFrame[data-theme="eye"]{
+    --frame-bg:#f3e8d2; --surface:#fbf3e2; --surface-2:#efe2c8;
+    --ink:#342c20; --ink-2:#665a45; --ink-3:#8d7e63; --line:#e0d1b4; --line-2:#d2c09f;
+    --accent:#77582f; --accent-ink:#5b4323; --accent-soft:#eadbc0;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;padding:0}
+  body{
+    background:var(--page); color:#24221d; min-height:100vh;
+    font-family:ui-sans-serif,-apple-system,"PingFang SC","Microsoft YaHei","Noto Sans SC",sans-serif;
+    padding:18px 20px 40px;
+  }
+  button{font:inherit; cursor:pointer}
+  .proto-bar{
+    max-width:1280px; margin:0 auto 12px; display:flex; align-items:center; gap:16px; flex-wrap:wrap;
+    background:#fff; border:1px solid #d8d6cc; border-radius:12px; padding:10px 14px;
+    box-shadow:0 6px 18px rgba(40,35,25,.06);
+  }
+  .proto-title{font-weight:700; font-size:15px; color:#24221d; display:flex; align-items:center; gap:8px}
+  .proto-title small{font-weight:400; color:#7b776c; font-size:12px; margin-left:4px}
+  .proto-dot{width:10px;height:10px;border-radius:50%;background:#2f6656;display:inline-block}
+  .proto-nav{display:flex; gap:6px; flex-wrap:wrap; margin-left:auto}
+  .proto-nav button{border:1px solid #d5d2c6; background:#f8f7f2; color:#4a463d; border-radius:99px; padding:6px 12px; font-size:12px}
+  .proto-nav button.active{background:#2f6656; border-color:#2f6656; color:#fff}
+
+  .browser-frame{
+    width:100%; max-width:1280px; margin:0 auto; background:var(--frame-bg); color:var(--ink);
+    border-radius:16px; overflow:hidden; box-shadow:var(--shadow); border:1px solid rgba(0,0,0,.08);
+    display:flex; flex-direction:column; min-height:800px;
+  }
+  .browser-chrome{
+    height:42px; background:var(--surface-2); border-bottom:1px solid var(--line);
+    display:flex; align-items:center; gap:12px; padding:0 16px; font-size:12px; color:var(--ink-3); flex:none;
+  }
+  .traffic{display:flex; gap:6px}
+  .traffic span{width:10px;height:10px;border-radius:50%;background:#ccc7b9;display:block}
+  .traffic span:nth-child(1){background:#e0a08c}.traffic span:nth-child(2){background:#e3c58a}.traffic span:nth-child(3){background:#a9c7a1}
+  .addr{flex:1; max-width:620px; background:var(--surface); border:1px solid var(--line); border-radius:8px; padding:5px 12px; color:var(--ink-2); font-size:12px}
+  .chrome-badge{margin-left:auto; background:var(--accent-soft); color:var(--accent-ink); padding:3px 8px; border-radius:99px; font-size:11px}
+
+  .app{display:flex; flex:1; min-height:0}
+  .sidebar{
+    width:252px; flex:none; background:var(--surface-2); border-right:1px solid var(--line);
+    display:flex; flex-direction:column; padding:14px 12px 12px; gap:10px; overflow:hidden;
+  }
+  .brand{display:flex; align-items:center; gap:9px; padding:2px 6px 8px}
+  .brand-logo{width:30px;height:30px;border-radius:9px;background:var(--accent); display:flex; align-items:center; justify-content:center; color:#fff; flex:none}
+  .brand-logo svg{width:18px;height:18px}
+  .brand-name{font-size:17px; font-weight:800; letter-spacing:.02em}
+  .brand-sub{font-size:10px; color:var(--ink-3); margin-left:auto; border:1px solid var(--line-2); padding:1px 6px; border-radius:99px}
+  .side-nav{display:flex; flex-direction:column; gap:2px}
+  .side-nav a{display:flex; align-items:center; gap:8px; text-decoration:none; color:var(--ink-2); font-size:13px; padding:7px 9px; border-radius:8px}
+  .side-nav a.on{background:var(--accent-soft); color:var(--accent-ink); font-weight:700}
+  .side-nav .ni{width:15px;height:15px;display:inline-flex;align-items:center;justify-content:center;opacity:.8}
+  .side-nav .ni svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+  .library{margin-top:4px; border-top:1px solid var(--line); padding-top:10px}
+  .library-head{display:flex; justify-content:space-between; align-items:center; font-size:11px; color:var(--ink-3); letter-spacing:.08em; padding:0 4px 6px}
+  .library-head button{border:0;background:none;color:var(--ink-3); font-size:16px;line-height:1;padding:0 2px}
+  .book-item{display:flex; gap:8px; align-items:center; padding:6px 6px; border-radius:9px; font-size:13px; cursor:pointer}
+  .book-item.current{background:var(--surface); box-shadow:0 0 0 1px var(--line);}
+  .book-cover{width:28px;height:38px;border-radius:5px; background:linear-gradient(160deg,#38675a,#20443c); color:#f6efe0; display:flex; align-items:center; justify-content:center; font-size:12px; font-weight:700; flex:none}
+  .book-cover.alt{background:linear-gradient(160deg,#b08a58,#7a5c35)}
+  .book-cover.alt2{background:linear-gradient(160deg,#6d7a91,#485267)}
+  .book-title{font-weight:700; font-size:13px; line-height:1.3}
+  .book-meta{font-size:10px; color:var(--ink-3); margin-top:2px}
+  .tree{margin:6px 2px 0; border-left:1px solid var(--line-2); padding-left:8px; display:flex; flex-direction:column; gap:2px}
+  .tree-item{font-size:12px; color:var(--ink-2); padding:4px 6px; border-radius:6px; display:flex; justify-content:space-between; gap:8px; cursor:pointer}
+  .tree-item small{color:var(--ink-3); font-size:10px}
+  .tree-item.on{background:var(--accent-soft); color:var(--accent-ink); font-weight:700}
+  .tree-volume{font-size:11px; color:var(--ink-3); padding:7px 4px 2px; font-weight:700; letter-spacing:.02em}
+  .sidebar-foot{margin-top:auto; border-top:1px solid var(--line); padding-top:9px; font-size:11px; color:var(--ink-3); display:flex; flex-direction:column; gap:5px}
+  .sync-ok{display:flex;align-items:center;gap:6px;color:var(--accent-ink)}
+  .dot{width:7px;height:7px;border-radius:50%;background:currentColor;display:inline-block; flex:none}
+  .sync-warn{color:var(--warn)}
+  .sync-err{color:var(--danger)}
+
+  .main{flex:1; min-width:0; background:var(--frame-bg); display:flex; flex-direction:column; overflow:hidden}
+  .screen{display:none; flex:1; min-height:0; flex-direction:column}
+  .screen.active{display:flex}
+  .main-pad{padding:24px 30px 26px}
+  .page-head{display:flex; align-items:flex-end; justify-content:space-between; gap:14px; margin-bottom:16px}
+  .page-head h1{margin:0; font-size:22px; letter-spacing:.01em}
+  .page-head p{margin:4px 0 0; font-size:12px; color:var(--ink-3)}
+  .btn{border:1px solid var(--line-2); background:var(--surface); color:var(--ink); padding:8px 13px; border-radius:9px; font-size:12px; display:inline-flex; align-items:center; gap:6px}
+  .btn svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+  .btn.primary{background:var(--accent); border-color:var(--accent); color:#fff; font-weight:700}
+  .btn.ghost{background:transparent}
+  .btn.danger{color:var(--danger); border-color:color-mix(in srgb,var(--danger) 35%,var(--line-2));}
+  .btn.small{padding:5px 9px; font-size:11px; border-radius:7px}
+  .icon-btn{width:30px;height:30px;border-radius:8px;border:1px solid transparent;background:transparent;color:var(--ink-2);display:inline-flex;align-items:center;justify-content:center}
+  .icon-btn:hover{background:var(--surface-2)}
+  .icon-btn svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+  .muted{color:var(--ink-3)}
+  .tag{display:inline-flex; align-items:center; gap:5px; background:var(--surface-2); color:var(--ink-2); font-size:10px; padding:2px 8px; border-radius:99px; border:1px solid var(--line)}
+
+  /* 书架 */
+  .shelf-cards{display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:16px}
+  .shelf-card{background:var(--surface); border:1px solid var(--line); border-radius:14px; padding:16px; display:flex; flex-direction:column; gap:12px; min-height:176px; position:relative}
+  .shelf-card .cover{height:82px; border-radius:9px; background:linear-gradient(150deg,#38675a,#1e4139 70%); color:#f7f0e0; padding:12px; display:flex; flex-direction:column; justify-content:space-between; font-weight:700}
+  .shelf-card .cover.alt{background:linear-gradient(150deg,#ad8755,#73562f)}
+  .shelf-card .cover.alt2{background:linear-gradient(150deg,#6d7a91,#444e60)}
+  .shelf-card .cover small{font-weight:400; font-size:10px; opacity:.8}
+  .shelf-card h3{margin:0; font-size:15px; display:flex; justify-content:space-between; align-items:center; gap:8px}
+  .shelf-card .meta{font-size:11px; color:var(--ink-3); display:flex; justify-content:space-between}
+  .shelf-card .card-actions{display:flex; gap:8px; margin-top:auto}
+  .shelf-card.dashed{border-style:dashed; align-items:center; justify-content:center; color:var(--ink-3); font-size:13px; gap:8px; cursor:pointer}
+  .quota-strip{display:flex; gap:12px; margin-top:18px; font-size:11px; color:var(--ink-3); align-items:center}
+  .quota-strip .bar{flex:1; height:5px; background:var(--surface-2); border-radius:99px; overflow:hidden}
+  .quota-strip .bar i{display:block; width:64%; height:100%; background:var(--accent); border-radius:99px}
+
+  /* 目录 */
+  .book-hero{display:flex; gap:16px; background:var(--surface); border:1px solid var(--line); border-radius:14px; padding:16px; margin-bottom:16px}
+  .book-hero .big-cover{width:76px; height:102px; border-radius:8px; background:linear-gradient(150deg,#38675a,#1e4139 70%); color:#f7f0e0; display:flex; align-items:center; justify-content:center; font-size:22px; font-weight:800; flex:none}
+  .book-hero h2{margin:0 0 5px; font-size:20px}
+  .book-hero .author{font-size:12px; color:var(--ink-3); margin-bottom:10px}
+  .book-hero .stats{display:flex; gap:18px; flex-wrap:wrap; font-size:12px; color:var(--ink-2)}
+  .book-hero .stats b{display:block; font-size:14px; color:var(--ink); margin-bottom:2px}
+  .book-hero .hero-actions{margin-left:auto; display:flex; flex-direction:column; gap:8px; align-items:flex-end}
+  .tabs{display:flex; gap:6px; border-bottom:1px solid var(--line); margin:0 0 12px}
+  .tabs button{border:0;background:none;padding:8px 12px;font-size:13px;color:var(--ink-3); border-bottom:2px solid transparent; margin-bottom:-1px}
+  .tabs button.on{color:var(--accent-ink); border-color:var(--accent); font-weight:700}
+  .toc-panel{background:var(--surface); border:1px solid var(--line); border-radius:14px; overflow:hidden}
+  .toc-head{display:flex; align-items:center; gap:10px; padding:11px 14px; background:var(--surface-2); border-bottom:1px solid var(--line); font-size:12px; font-weight:700}
+  .toc-head .count{font-weight:400;color:var(--ink-3);font-size:11px}
+  .toc-head .grow{flex:1}
+  .toc-row{display:flex; align-items:center; gap:10px; padding:10px 14px; border-bottom:1px solid var(--line); font-size:13px}
+  .toc-row:last-child{border-bottom:0}
+  .toc-row .drag{color:var(--ink-3); opacity:.65; width:14px; flex:none}
+  .toc-row .drag svg{width:13px;height:13px;fill:currentColor}
+  .toc-row .name{flex:1; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
+  .toc-row .name small{color:var(--ink-3); font-size:11px; margin-left:8px}
+  .toc-row .wc{color:var(--ink-3); font-size:11px; width:74px; text-align:right}
+  .toc-row .row-actions{display:flex; gap:2px}
+  .toc-row.dim{color:var(--ink-3); background:color-mix(in srgb,var(--surface-2) 45%,transparent)}
+  .vol-block{margin-bottom:14px; background:var(--surface); border:1px solid var(--line); border-radius:14px; overflow:hidden}
+  .vol-title{display:flex; align-items:center; gap:8px; padding:10px 14px; background:var(--surface-2); border-bottom:1px solid var(--line); font-size:13px; font-weight:700}
+  .vol-title .grow{flex:1}
+  .outline-note{font-size:11px; color:var(--ink-3); margin:10px 2px 0}
+
+  /* 编辑器 */
+  .editor-top{display:flex; align-items:center; gap:10px; padding:10px 18px; border-bottom:1px solid var(--line); background:var(--surface); flex:none}
+  .editor-top .crumb{font-size:11px; color:var(--ink-3); display:flex; gap:6px; align-items:center; white-space:nowrap}
+  .editor-top .chapter-name{font-size:14px; font-weight:700; border:1px solid transparent; border-radius:7px; padding:4px 8px; min-width:120px; background:transparent; color:var(--ink)}
+  .editor-top .chapter-name:hover{border-color:var(--line-2); background:var(--surface-2)}
+  .editor-top .grow{flex:1}
+  .save-pill{font-size:11px; display:flex; align-items:center; gap:6px; color:var(--accent-ink); background:var(--accent-soft); padding:4px 9px; border-radius:99px; white-space:nowrap}
+  .editor-wrap{flex:1; min-height:0; display:flex; overflow:hidden}
+  .editor-col{flex:1; min-width:0; overflow:auto; padding:26px 38px 20px; display:flex; flex-direction:column; align-items:center}
+  .editor-paper{width:100%; max-width:var(--editor-width); background:var(--surface); border:1px solid var(--line); border-radius:12px; min-height:380px; padding:34px 46px 42px; box-shadow:0 3px 10px rgba(40,35,25,.04)}
+  .editor-text{font-family:var(--editor-font); font-size:var(--editor-font-size); line-height:var(--editor-line-height); outline:none; white-space:pre-wrap; color:var(--ink); min-height:280px; letter-spacing:.01em}
+  .editor-text p{margin:0 0 .2em}
+  .editor-text .chapter-title{font-size:1.25em; font-weight:700; margin:0 0 1.1em; font-family:inherit}
+  .editor-meta-line{width:100%; max-width:var(--editor-width); display:flex; justify-content:space-between; gap:10px; font-size:10px; color:var(--ink-3); margin-top:10px}
+  .editor-right{width:236px; flex:none; border-left:1px solid var(--line); background:var(--surface-2); padding:16px 14px; display:flex; flex-direction:column; gap:14px; overflow:auto}
+  .panel-title{font-size:11px; letter-spacing:.08em; color:var(--ink-3); margin:0 0 7px; font-weight:700}
+  .stat-grid{display:grid; grid-template-columns:1fr 1fr; gap:8px}
+  .stat-box{background:var(--surface); border:1px solid var(--line); border-radius:9px; padding:9px 10px}
+  .stat-box b{display:block; font-size:16px; margin-bottom:1px}
+  .stat-box small{font-size:10px; color:var(--ink-3)}
+  .role-chips{display:flex; flex-wrap:wrap; gap:6px}
+  .chip{border:1px solid var(--line-2); background:var(--surface); color:var(--ink-2); border-radius:99px; padding:4px 9px; font-size:11px}
+  .chip.accent{background:var(--accent-soft); color:var(--accent-ink); border-color:transparent}
+  .snap-mini{border-left:2px solid var(--line-2); padding:2px 0 2px 9px; margin-bottom:8px}
+  .snap-mini b{display:block; font-size:11px; font-weight:700}
+  .snap-mini span{font-size:10px; color:var(--ink-3)}
+  .status-bar{display:flex; align-items:center; gap:12px; padding:7px 16px; border-top:1px solid var(--line); background:var(--surface); font-size:11px; color:var(--ink-3); flex:none; flex-wrap:wrap}
+  .status-bar b{color:var(--ink-2); font-weight:700}
+  .status-bar .grow{flex:1}
+  .status-bar .sb-i{white-space:nowrap}
+  .shortcut-bar{display:flex; align-items:center; gap:6px; padding:8px 16px; border-top:1px solid var(--line); background:var(--surface-2); flex:none; flex-wrap:wrap}
+  .shortcut-bar .lbl{font-size:10px; color:var(--ink-3); margin-right:2px; white-space:nowrap}
+  .shortcut-bar .key{background:var(--surface); border:1px solid var(--line-2); border-radius:7px; padding:5px 9px; font-size:13px; line-height:1.1; min-width:28px; text-align:center; color:var(--ink)}
+  .shortcut-bar .key.name{font-size:11px; padding:5px 10px; color:var(--accent-ink); background:var(--accent-soft); border-color:transparent}
+  .shortcut-bar .divider{width:1px; height:18px; background:var(--line-2); margin:0 4px}
+  .shortcut-bar .add{color:var(--ink-3); border-style:dashed; padding:5px 8px; font-size:11px; border-radius:7px; background:transparent; border:1px dashed var(--line-2)}
+
+  /* 设置 */
+  .settings-layout{display:grid; grid-template-columns:minmax(0,1fr) 300px; gap:18px; align-items:start}
+  .card{background:var(--surface); border:1px solid var(--line); border-radius:14px; overflow:hidden}
+  .card-head{display:flex; align-items:center; justify-content:space-between; gap:10px; padding:12px 16px; border-bottom:1px solid var(--line); background:var(--surface-2)}
+  .card-head h3{margin:0; font-size:13px}
+  .card-head small{color:var(--ink-3); font-size:11px}
+  .card-body{padding:14px 16px; display:flex; flex-direction:column; gap:14px}
+  .field{display:flex; align-items:center; justify-content:space-between; gap:16px; font-size:12px}
+  .field .fl{display:flex; flex-direction:column; gap:3px}
+  .field .fl b{font-size:12px}
+  .field .fl small{font-size:11px; color:var(--ink-3)}
+  .seg{display:inline-flex; border:1px solid var(--line-2); border-radius:9px; overflow:hidden; background:var(--surface-2)}
+  .seg button{border:0; background:transparent; padding:6px 11px; font-size:11px; color:var(--ink-2); border-right:1px solid var(--line-2)}
+  .seg button:last-child{border-right:0}
+  .seg button.on{background:var(--accent); color:#fff; font-weight:700}
+  .range-row{display:flex; align-items:center; gap:8px; width:230px}
+  .range-row input[type=range]{flex:1; accent-color:var(--accent)}
+  .range-val{font-size:11px; color:var(--ink-2); width:40px; text-align:right; font-variant-numeric:tabular-nums}
+  .theme-swatches{display:flex; gap:8px}
+  .sw{border:2px solid var(--line-2); background:var(--surface); border-radius:9px; padding:6px 9px; font-size:11px; display:flex; align-items:center; gap:6px; color:var(--ink-2)}
+  .sw.on{border-color:var(--accent); box-shadow:0 0 0 2px color-mix(in srgb,var(--accent) 22%,transparent); color:var(--accent-ink); font-weight:700}
+  .sw i{width:14px;height:14px;border-radius:4px;display:block;border:1px solid rgba(0,0,0,.14)}
+  .switch{width:36px; height:20px; border-radius:99px; background:var(--line-2); position:relative; padding:0; border:0; flex:none}
+  .switch i{position:absolute; width:16px; height:16px; top:2px; left:2px; background:#fff; border-radius:50%; box-shadow:0 1px 3px rgba(0,0,0,.25); transition:.15s}
+  .switch.on{background:var(--accent)} .switch.on i{left:18px}
+  .settings-preview{position:sticky; top:0}
+  .preview-paper{background:var(--surface); border:1px solid var(--line); border-radius:10px; padding:18px 20px; font-family:var(--editor-font); font-size:var(--editor-font-size); line-height:var(--editor-line-height); white-space:pre-wrap}
+  .tip{font-size:11px; color:var(--ink-3); line-height:1.6; margin:10px 2px 0}
+
+  /* 历史版本 */
+  .history-layout{display:grid; grid-template-columns:320px minmax(0,1fr); gap:16px; align-items:start}
+  .history-list{background:var(--surface); border:1px solid var(--line); border-radius:14px; overflow:hidden}
+  .hist-item{padding:11px 14px; border-bottom:1px solid var(--line); display:flex; flex-direction:column; gap:4px; cursor:pointer; font-size:12px}
+  .hist-item:last-child{border-bottom:0}
+  .hist-item.on{background:var(--accent-soft)}
+  .hist-item .h-top{display:flex; justify-content:space-between; gap:8px; align-items:center}
+  .hist-item .h-top b{font-weight:700; font-size:12px}
+  .hist-item .h-meta{font-size:10px; color:var(--ink-3); display:flex; gap:8px; flex-wrap:wrap}
+  .hist-preview{background:var(--surface); border:1px solid var(--line); border-radius:14px; overflow:hidden}
+  .hist-preview .hp-body{padding:20px 26px; white-space:pre-wrap; font-size:14px; line-height:1.85; min-height:230px}
+  .hist-preview .hp-foot{display:flex; align-items:center; gap:12px; padding:11px 16px; border-top:1px solid var(--line); background:var(--surface-2); font-size:11px; color:var(--ink-3)}
+  .hist-preview .hp-foot .grow{flex:1}
+
+  /* 导出/备份 */
+  .backup-layout{display:grid; grid-template-columns:minmax(0,1.08fr) minmax(0,.92fr); gap:16px; align-items:start}
+  .export-form{display:flex; flex-direction:column; gap:13px}
+  .opt-row{display:flex; align-items:center; gap:9px; font-size:12px; color:var(--ink-2)}
+  .opt-row input{accent-color:var(--accent); width:14px; height:14px}
+  .format-seg{display:flex; gap:8px}
+  .format-seg button{flex:1; border:1px solid var(--line-2); background:var(--surface-2); border-radius:10px; padding:11px 8px; display:flex; flex-direction:column; align-items:center; gap:3px; font-size:12px; color:var(--ink-2)}
+  .format-seg button b{font-size:13px; color:var(--ink)}
+  .format-seg button small{font-size:10px; color:var(--ink-3)}
+  .format-seg button.on{border-color:var(--accent); background:var(--accent-soft)}
+  .format-seg button.on b{color:var(--accent-ink)}
+  .export-note{background:var(--warn-soft); color:var(--warn); border:1px solid color-mix(in srgb,var(--warn) 25%,transparent); border-radius:9px; padding:8px 11px; font-size:11px; line-height:1.6}
+  .backup-row{display:flex; align-items:center; justify-content:space-between; gap:12px; padding:11px 0; border-bottom:1px dashed var(--line)}
+  .backup-row:last-child{border-bottom:0; padding-bottom:0}
+  .backup-row .bl{display:flex; flex-direction:column; gap:3px; font-size:12px}
+  .backup-row .bl small{font-size:11px; color:var(--ink-3); line-height:1.5}
+  .recent-export{font-size:11px; color:var(--ink-3); line-height:1.8}
+
+  /* 冲突 */
+  .conflict-screen{position:relative}
+  .conflict-bg{filter:saturate(.82); opacity:.52; pointer-events:none; flex:1; display:flex; flex-direction:column}
+  .conflict-banner{display:flex; align-items:center; gap:10px; background:var(--warn-soft); color:var(--warn); border-bottom:1px solid color-mix(in srgb,var(--warn) 25%,transparent); padding:9px 18px; font-size:12px; position:absolute; left:0; right:0; top:0; z-index:2}
+  .conflict-modal-wrap{position:absolute; inset:0; display:flex; align-items:center; justify-content:center; padding:26px; z-index:3; background:rgba(25,24,20,.20)}
+  .conflict-modal{width:min(820px,100%); background:var(--surface); border:1px solid var(--line-2); border-radius:16px; box-shadow:0 24px 60px rgba(0,0,0,.24); overflow:hidden}
+  .cm-head{display:flex; align-items:flex-start; gap:12px; padding:16px 20px 12px}
+  .cm-icon{width:34px;height:34px;border-radius:10px;background:var(--warn-soft);color:var(--warn);display:flex;align-items:center;justify-content:center;flex:none}
+  .cm-icon svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+  .cm-head h2{margin:0 0 4px; font-size:16px}
+  .cm-head p{margin:0; font-size:12px; color:var(--ink-3); line-height:1.6}
+  .cm-versions{display:grid; grid-template-columns:1fr 1fr; gap:12px; padding:4px 20px 14px}
+  .ver-card{border:1px solid var(--line); border-radius:11px; overflow:hidden; background:var(--surface-2)}
+  .ver-card .vc-head{display:flex; justify-content:space-between; gap:8px; align-items:center; padding:8px 11px; background:var(--surface); border-bottom:1px solid var(--line); font-size:11px}
+  .ver-card .vc-head b{font-size:12px}
+  .ver-card .vc-body{padding:11px 12px; font-size:12px; line-height:1.75; white-space:pre-wrap; color:var(--ink-2); max-height:132px; overflow:auto}
+  .ver-card .vc-body mark{background:var(--accent-soft); color:var(--accent-ink); padding:0 2px; border-radius:3px}
+  .ver-card .vc-body mark.b{background:var(--warn-soft); color:var(--warn)}
+  .cm-actions{display:flex; gap:8px; justify-content:flex-end; flex-wrap:wrap; padding:12px 20px 16px; border-top:1px solid var(--line); background:var(--surface-2)}
+  .cm-foot{padding:0 20px 14px; font-size:10px; color:var(--ink-3); line-height:1.6}
+  .conflict-resolved{display:none; align-items:center; justify-content:center; gap:8px; padding:12px 18px; background:var(--accent-soft); color:var(--accent-ink); font-size:12px}
+
+  /* toast */
+  .toast{position:fixed; left:50%; bottom:30px; transform:translate(-50%,16px); background:#26241f; color:#fff; font-size:12px; padding:9px 16px; border-radius:99px; opacity:0; pointer-events:none; transition:.2s; z-index:99; box-shadow:0 8px 24px rgba(0,0,0,.25)}
+  .toast.show{opacity:1; transform:translate(-50%,0)}
+  .proto-foot{margin:14px auto 0; max-width:1280px; font-size:11px; color:#716d62; line-height:1.7}
+  .proto-foot code{background:#fff; border:1px solid #d8d6cc; border-radius:4px; padding:1px 4px; font-size:10px}
+</style>
+</head>
+<body>
+  <div class="proto-bar">
+    <div class="proto-title"><span class="proto-dot"></span> 写作台 · 桌面 Web 线框 <small>1280×800 · 静态原型 · 视觉与数据均为示意</small></div>
+    <div class="proto-nav" id="screenNav">
+      <button data-target="shelf">书架</button>
+      <button data-target="toc">书卷章目录</button>
+      <button data-target="editor" class="active">编辑器</button>
+      <button data-target="settings">设置</button>
+      <button data-target="history">历史版本</button>
+      <button data-target="backup">导出/备份</button>
+      <button data-target="conflict">同步冲突</button>
+    </div>
+  </div>
+
+  <div class="browser-frame" id="appFrame" data-theme="day">
+    <div class="browser-chrome">
+      <div class="traffic"><span></span><span></span><span></span></div>
+      <div class="addr">deepseek-harness-yuyu.site/write/　·　安全连接</div>
+      <div class="chrome-badge">PWA · 已安装</div>
+    </div>
+    <div class="app">
+      <aside class="sidebar">
+        <div class="brand">
+          <div class="brand-logo" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19l2.2-5.4L16.8 4l3.2 3.2L10.4 16.8 5 19z"/><path d="M14.2 6.6l3.2 3.2"/></svg>
+          </div>
+          <div class="brand-name">写作台</div>
+          <span class="brand-sub">私有</span>
+        </div>
+        <nav class="side-nav">
+          <a href="#" class="on"><span class="ni"><svg viewBox="0 0 24 24"><path d="M5 5.5h14v13H5z"/><path d="M8 9h8M8 12.5h8M8 16h5"/></svg></span>书架</a>
+          <a href="#"><span class="ni"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="7.5"/><path d="M12 8v4.2l2.8 1.7"/></svg></span>最近编辑</a>
+          <a href="#"><span class="ni"><svg viewBox="0 0 24 24"><path d="M5 7h14M10 7V5h4v2M7 7l.8 12h8.4L17 7"/><path d="M10 10.5v5M14 10.5v5"/></svg></span>回收站</a>
+          <a href="#" data-goto="settings"><span class="ni"><svg viewBox="0 0 24 24"><path d="M12 8.5a3.5 3.5 0 100 7 3.5 3.5 0 000-7z"/><path d="M19 13.5l1.2 1-.9 1.8-1.5-.2-.9 1-.2 1.5h-2l-.2-1.5-.9-1-1.5.2-.9-1.8 1.2-1v-1.4l-1.2-1 .9-1.8 1.5.2.9-1 .2-1.5h2l.2 1.5.9 1 1.5-.2.9 1.8-1.2 1v1.4z"/></svg></span>设置</a>
+        </nav>
+        <div class="library">
+          <div class="library-head"><span>我的作品</span><button title="新建作品">＋</button></div>
+          <div class="book-item current">
+            <div class="book-cover">雨</div>
+            <div><div class="book-title">雨夜归人</div><div class="book-meta">2.0 万字 · 12-29 更新</div></div>
+          </div>
+          <div class="book-item">
+            <div class="book-cover alt">灯</div>
+            <div><div class="book-title">灯塔与信</div><div class="book-meta">4,210 字 · 12-27 更新</div></div>
+          </div>
+          <div class="book-item">
+            <div class="book-cover alt2">城</div>
+            <div><div class="book-title">旧城手记</div><div class="book-meta">大纲 · 12-20</div></div>
+          </div>
+        </div>
+        <div class="tree">
+          <div class="tree-item" data-goto="toc"><span>大纲</span><small>1,840 字</small></div>
+          <div class="tree-volume">第一卷 归来 <small>2 章</small></div>
+          <div class="tree-item on" data-goto="editor"><span>第一章 雨夜</span><small>1,286</small></div>
+          <div class="tree-item"><span>第二章 旧信</span><small>1,902</small></div>
+          <div class="tree-volume">第二卷 回声 <small>2 章</small></div>
+          <div class="tree-item"><span>第一章 来客</span><small>1,540</small></div>
+          <div class="tree-item"><span>第二章 未寄出的信</span><small>980</small></div>
+        </div>
+        <div class="sidebar-foot">
+          <div class="sync-ok"><span class="dot"></span> 已同步 · 19:42</div>
+          <div>vivo X Fold3 · 也在此作品</div>
+        </div>
+      </aside>
+
+      <main class="main">
+        <!-- 书架 -->
+        <section class="screen" data-screen="shelf">
+          <div class="main-pad" style="overflow:auto">
+            <div class="page-head">
+              <div><h1>书架</h1><p>3 部作品 · 本地优先，改动自动保存并同步到自己的服务器</p></div>
+              <div style="display:flex; gap:8px">
+                <button class="btn"><svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h10"/></svg>排序</button>
+                <button class="btn primary" data-toast="新建作品（原型示意）"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>新建作品</button>
+              </div>
+            </div>
+            <div class="shelf-cards">
+              <article class="shelf-card">
+                <div class="cover"><span>雨夜归人</span><small>长篇小说 · 连载中</small></div>
+                <h3>雨夜归人 <span class="tag">进行中</span></h3>
+                <div class="meta"><span>正文 20,431 字 · 大纲 1,840 字</span><span>50 章</span></div>
+                <div class="card-actions"><button class="btn primary small" data-goto="editor">继续写</button><button class="btn small" data-goto="toc">目录</button></div>
+              </article>
+              <article class="shelf-card">
+                <div class="cover alt"><span>灯塔与信</span><small>短篇 · 草稿</small></div>
+                <h3>灯塔与信 <span class="tag">草稿</span></h3>
+                <div class="meta"><span>正文 4,210 字</span><span>6 章</span></div>
+                <div class="card-actions"><button class="btn primary small" data-toast="打开《灯塔与信》（原型示意）">打开</button><button class="btn small">目录</button></div>
+              </article>
+              <article class="shelf-card">
+                <div class="cover alt2"><span>旧城手记</span><small>大纲 · 资料</small></div>
+                <h3>旧城手记 <span class="tag">大纲</span></h3>
+                <div class="meta"><span>大纲 3,102 字</span><span>0 章正文</span></div>
+                <div class="card-actions"><button class="btn small">打开</button></div>
+              </article>
+              <article class="shelf-card dashed" data-toast="新建作品（原型示意）">
+                <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M12 5v14M5 12h14"/></svg>
+                新建作品
+              </article>
+            </div>
+            <div class="quota-strip">
+              <span>本地存储已持久化</span>
+              <div class="bar"><i></i></div>
+              <span>已用约 18 MB / 浏览器上限 2 GB（示意）</span>
+            </div>
+          </div>
+        </section>
+
+        <!-- 目录 -->
+        <section class="screen" data-screen="toc">
+          <div class="main-pad" style="overflow:auto">
+            <div class="page-head">
+              <div><h1>书卷章目录</h1><p>雨夜归人 · 大纲与正文分开管理</p></div>
+              <div style="display:flex; gap:8px"><button class="btn" data-toast="编辑作品信息（原型示意）">编辑信息</button><button class="btn primary" data-toast="新建卷（原型示意）">＋ 新建卷</button></div>
+            </div>
+            <div class="book-hero">
+              <div class="big-cover">雨</div>
+              <div>
+                <h2>雨夜归人</h2>
+                <div class="author">作者：鱼鱼　·　最近更新 12-29 19:42</div>
+                <div class="stats">
+                  <div><b>20,431</b>正文（字）</div>
+                  <div><b>1,840</b>大纲（字）</div>
+                  <div><b>2</b>卷</div>
+                  <div><b>4</b>正文章节</div>
+                </div>
+              </div>
+              <div class="hero-actions">
+                <button class="btn primary" data-goto="editor">继续写作</button>
+                <button class="btn small" data-goto="backup">导出作品</button>
+              </div>
+            </div>
+            <div class="tabs"><button class="on">正文</button><button>大纲</button><button>回收站</button></div>
+            <div class="vol-block">
+              <div class="vol-title"><span class="drag"><svg viewBox="0 0 24 24"><circle cx="9" cy="6" r="1.6"/><circle cx="15" cy="6" r="1.6"/><circle cx="9" cy="12" r="1.6"/><circle cx="15" cy="12" r="1.6"/><circle cx="9" cy="18" r="1.6"/><circle cx="15" cy="18" r="1.6"/></svg></span><span>第一卷 归来</span><small class="count">2 章 · 3,188 字</small><span class="grow"></span><button class="btn small">＋ 新建章节</button></div>
+              <div class="toc-row"><span class="drag"><svg viewBox="0 0 24 24"><rect x="6" y="7" width="12" height="10" rx="1"/></svg></span><span class="name">第一章 雨夜<small>12-29 19:42 更新</small></span><span class="wc">1,286 字</span><span class="row-actions"><button class="icon-btn" title="上移"><svg viewBox="0 0 24 24"><path d="M12 18V6M7 11l5-5 5 5"/></svg></button><button class="icon-btn" title="下移"><svg viewBox="0 0 24 24"><path d="M12 6v12M7 13l5 5 5-5"/></svg></button><button class="icon-btn" title="更多"><svg viewBox="0 0 24 24"><circle cx="6" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="18" cy="12" r="1.2"/></svg></button></span></div>
+              <div class="toc-row"><span class="drag"><svg viewBox="0 0 24 24"><rect x="6" y="7" width="12" height="10" rx="1"/></svg></span><span class="name">第二章 旧信<small>12-29 18:10 更新</small></span><span class="wc">1,902 字</span><span class="row-actions"><button class="icon-btn"><svg viewBox="0 0 24 24"><path d="M12 18V6M7 11l5-5 5 5"/></svg></button><button class="icon-btn"><svg viewBox="0 0 24 24"><path d="M12 6v12M7 13l5 5 5-5"/></svg></button><button class="icon-btn"><svg viewBox="0 0 24 24"><circle cx="6" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="18" cy="12" r="1.2"/></svg></button></span></div>
+            </div>
+            <div class="vol-block">
+              <div class="vol-title"><span class="drag"><svg viewBox="0 0 24 24"><circle cx="9" cy="6" r="1.6"/><circle cx="15" cy="6" r="1.6"/><circle cx="9" cy="12" r="1.6"/><circle cx="15" cy="12" r="1.6"/><circle cx="9" cy="18" r="1.6"/><circle cx="15" cy="18" r="1.6"/></svg></span><span>第二卷 回声</span><small class="count">2 章 · 2,520 字</small><span class="grow"></span><button class="btn small">＋ 新建章节</button></div>
+              <div class="toc-row"><span class="drag"><svg viewBox="0 0 24 24"><rect x="6" y="7" width="12" height="10" rx="1"/></svg></span><span class="name">第一章 来客<small>12-28 23:05 更新</small></span><span class="wc">1,540 字</span><span class="row-actions"><button class="icon-btn"><svg viewBox="0 0 24 24"><path d="M12 18V6M7 11l5-5 5 5"/></svg></button><button class="icon-btn"><svg viewBox="0 0 24 24"><path d="M12 6v12M7 13l5 5 5-5"/></svg></button><button class="icon-btn"><svg viewBox="0 0 24 24"><circle cx="6" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="18" cy="12" r="1.2"/></svg></button></span></div>
+              <div class="toc-row"><span class="drag"><svg viewBox="0 0 24 24"><rect x="6" y="7" width="12" height="10" rx="1"/></svg></span><span class="name">第二章 未寄出的信<small>12-28 22:40 更新</small></span><span class="wc">980 字</span><span class="row-actions"><button class="icon-btn"><svg viewBox="0 0 24 24"><path d="M12 18V6M7 11l5-5 5 5"/></svg></button><button class="icon-btn"><svg viewBox="0 0 24 24"><path d="M12 6v12M7 13l5 5 5-5"/></svg></button><button class="icon-btn"><svg viewBox="0 0 24 24"><circle cx="6" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="18" cy="12" r="1.2"/></svg></button></span></div>
+            </div>
+            <div class="toc-panel">
+              <div class="toc-head"><span>大纲</span><small class="count">1,840 字 · 不计入正文字数</small><span class="grow"></span><button class="btn small" data-goto="editor">编辑大纲</button></div>
+              <div class="toc-row"><span class="drag"><svg viewBox="0 0 24 24"><rect x="6" y="7" width="12" height="10" rx="1"/></svg></span><span class="name">故事大纲<small>主线：雨夜回乡 · 父亲留下的旧信</small></span><span class="wc">1,840 字</span></div>
+            </div>
+            <div class="outline-note">拖动或用上下按钮排序；删除的卷/章进入回收站，可恢复；跨设备冲突时自动保留冲突副本。</div>
+          </div>
+        </section>
+
+        <!-- 编辑器 -->
+        <section class="screen active" data-screen="editor">
+          <div class="editor-top">
+            <button class="icon-btn" title="返回目录" data-goto="toc"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button>
+            <div class="crumb"><span>雨夜归人</span><span>/</span><span>第一卷 归来</span></div>
+            <input class="chapter-name" value="第一章 雨夜" aria-label="章节标题">
+            <span class="save-pill"><span class="dot"></span> 已自动保存 · 已同步</span>
+            <span class="grow"></span>
+            <button class="icon-btn" title="查找替换"><svg viewBox="0 0 24 24"><circle cx="10.8" cy="10.8" r="5.8"/><path d="M15.2 15.2L20 20"/></svg></button>
+            <button class="icon-btn" title="一键排版" data-toast="一键排版预览（原型示意）"><svg viewBox="0 0 24 24"><path d="M5 7h14M5 12h9M5 17h12"/><path d="M17 11l2 2-2 2"/></svg></button>
+            <button class="icon-btn" title="历史版本" data-goto="history"><svg viewBox="0 0 24 24"><path d="M4.8 12a7.4 7.4 0 107.2-7.4A7.4 7.4 0 005 8.3"/><path d="M4.5 5v3.5H8"/><path d="M12 8.2v4l2.6 1.5"/></svg></button>
+            <button class="icon-btn" title="设置" data-goto="settings"><svg viewBox="0 0 24 24"><path d="M12 8.5a3.5 3.5 0 100 7 3.5 3.5 0 000-7z"/><circle cx="12" cy="12" r="8.5"/></svg></button>
+            <button class="icon-btn" title="更多"><svg viewBox="0 0 24 24"><circle cx="6" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="18" cy="12" r="1.3"/></svg></button>
+          </div>
+          <div class="editor-wrap">
+            <div class="editor-col">
+              <div class="editor-paper">
+                <div class="editor-text" contenteditable="true" spellcheck="false" data-editor="web-desktop"><p class="chapter-title">第一章 雨夜</p><p>　　雨下得很大，风把镇口老槐树的影子按在路面上。沈青拖着行李箱站在路灯下，抬头看见那扇熟悉的木门——门缝里有光。</p><p>　　他离开这里七年，记忆里的门环已经换成了新的，铜色发亮，像是有人天天擦。</p><p>　　“回来啦。”</p><p>　　门开了，林晚撑着一把旧伞，伞沿垂着水珠。她没有问他这些年去了哪里，只侧过身，让出一条窄窄的路。</p><p>　　屋里还是从前的样子。墙上的挂钟慢了五分钟，桌上放着一封没有拆开的信，信封上的字迹被潮气洇开了一角。</p><p>　　“这是爸留给你的。”林晚说，“他说，等你哪天愿意回来，再给你。”</p></div>
+                <div class="editor-meta-line"><span>纯文本 · LF 换行 · UTF-8</span><span>内容 sha256：a8f2…9c1d（示意）</span></div>
+              </div>
+            </div>
+            <aside class="editor-right">
+              <div>
+                <div class="panel-title">本章</div>
+                <div class="stat-grid">
+                  <div class="stat-box"><b>1,286</b><small>字数（不含空白）</small></div>
+                  <div class="stat-box"><b>1.8×</b><small>行距</small></div>
+                  <div class="stat-box"><b>1,286</b><small>今日新增</small></div>
+                  <div class="stat-box"><b>312</b><small>字 / 分</small></div>
+                </div>
+              </div>
+              <div>
+                <div class="panel-title">全书</div>
+                <div class="stat-box"><b>20,431</b><small>正文；目标 20,000 字已达成 · 大纲另计 1,840 字</small></div>
+              </div>
+              <div>
+                <div class="panel-title">角色名快捷</div>
+                <div class="role-chips"><button class="chip accent" data-toast="插入「沈青」（原型示意）">沈青</button><button class="chip accent" data-toast="插入「林晚」（原型示意）">林晚</button><button class="chip" data-toast="插入「老宅」（原型示意）">老宅</button><button class="chip" data-toast="插入「旧信」（原型示意）">旧信</button></div>
+              </div>
+              <div>
+                <div class="panel-title">最近版本</div>
+                <div class="snap-mini"><b>自动快照 · 19:35</b><span>1,168 字</span></div>
+                <div class="snap-mini"><b>手动快照 · 18:52</b><span>备注：改完开头</span></div>
+                <button class="btn small" data-goto="history">查看全部历史</button>
+              </div>
+            </aside>
+          </div>
+          <div class="shortcut-bar">
+            <span class="lbl">快捷标点</span>
+            <button class="key">，</button><button class="key">。</button><button class="key">！</button><button class="key">？</button><button class="key">；</button><button class="key">：</button><button class="key">“</button><button class="key">”</button><button class="key">（</button><button class="key">）</button><button class="key">——</button><button class="key">……</button>
+            <span class="divider"></span>
+            <span class="lbl">角色名</span>
+            <button class="key name">沈青</button><button class="key name">林晚</button><button class="key name">旧信</button>
+            <button class="add">＋ 管理</button>
+          </div>
+          <div class="status-bar">
+            <span class="sb-i">本章 <b>1,286</b> 字</span>
+            <span class="sb-i">全书正文 <b>20,431</b> 字</span>
+            <span class="sb-i">大纲 <b>1,840</b> 字</span>
+            <span class="sb-i">今日新增 <b>1,286</b></span>
+            <span class="sb-i">码字速度 <b>312 字/分</b></span>
+            <span class="grow"></span>
+            <span class="sb-i">纯文本 · 自动保存 800ms</span>
+          </div>
+        </section>
+
+        <!-- 设置 -->
+        <section class="screen" data-screen="settings">
+          <div class="main-pad" style="overflow:auto">
+            <div class="page-head">
+              <div><h1>编辑设置</h1><p>设置即时生效，并同步到你的手机和电脑；冲突时不会覆盖正文</p></div>
+              <button class="btn" data-toast="设置已同步（原型示意）">同步状态：已同步</button>
+            </div>
+            <div class="settings-layout">
+              <div style="display:flex; flex-direction:column; gap:14px">
+                <div class="card">
+                  <div class="card-head"><h3>外观</h3><small>主题 / 字体 / 字号 / 行距</small></div>
+                  <div class="card-body">
+                    <div class="field">
+                      <div class="fl"><b>阅读主题</b><small>点选后右侧预览即时变化</small></div>
+                      <div class="theme-swatches">
+                        <button class="sw on" data-theme-set="day"><i style="background:#f6f3ea"></i>日间</button>
+                        <button class="sw" data-theme-set="night"><i style="background:#1e2125"></i>夜间</button>
+                        <button class="sw" data-theme-set="eye"><i style="background:#f3e8d2"></i>护眼</button>
+                      </div>
+                    </div>
+                    <div class="field">
+                      <div class="fl"><b>字体</b><small>系统字体栈；两端分别映射</small></div>
+                      <div class="seg" data-seg="font">
+                        <button class="on" data-font="sans">无衬线</button><button data-font="serif">衬线（宋体类）</button><button data-font="mono">等宽</button>
+                      </div>
+                    </div>
+                    <div class="field">
+                      <div class="fl"><b>字号</b><small>16 – 28 px</small></div>
+                      <div class="range-row"><input type="range" id="fontSize" min="16" max="28" step="1" value="18"><span class="range-val" id="fontSizeVal">18 px</span></div>
+                    </div>
+                    <div class="field">
+                      <div class="fl"><b>行距</b><small>1.4 – 2.2</small></div>
+                      <div class="range-row"><input type="range" id="lineHeight" min="1.4" max="2.2" step="0.1" value="1.8"><span class="range-val" id="lineHeightVal">1.8</span></div>
+                    </div>
+                    <div class="field">
+                      <div class="fl"><b>页宽（桌面）</b><small>编辑区最大宽度，手机端自适应</small></div>
+                      <div class="seg" data-seg="width">
+                        <button data-width="600">窄</button><button class="on" data-width="720">标准</button><button data-width="860">宽</button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+                <div class="card">
+                  <div class="card-head"><h3>编辑器</h3><small>自动保存 / 快捷栏</small></div>
+                  <div class="card-body">
+                    <div class="field"><div class="fl"><b>自动保存</b><small>输入停止 800ms 写入本地；切换章节/切后台强制落盘</small></div><button class="switch on" aria-label="自动保存"><i></i></button></div>
+                    <div class="field"><div class="fl"><b>显示快捷键栏</b><small>标点 + 角色名，插入光标处</small></div><button class="switch on" aria-label="显示快捷键栏"><i></i></button></div>
+                    <div class="field"><div class="fl"><b>自动历史快照</b><small>有改动时每 5 分钟一条；手动快照不自动删除</small></div><button class="switch on" aria-label="自动历史快照"><i></i></button></div>
+                  </div>
+                </div>
+                <div class="card">
+                  <div class="card-head"><h3>数据与同步</h3><small>自建服务</small></div>
+                  <div class="card-body">
+                    <div class="field"><div class="fl"><b>同步服务器</b><small>https://deepseek-harness-yuyu.site/write/　·　单用户令牌已登录</small></div><button class="btn small" data-toast="已重新连接服务器（原型示意）">测试连接</button></div>
+                    <div class="field"><div class="fl"><b>设备</b><small>本机：Chrome 桌面　·　另一台：vivo X Fold3</small></div><button class="btn small" data-toast="设备管理（原型示意）">管理</button></div>
+                  </div>
+                </div>
+              </div>
+              <aside class="settings-preview">
+                <div class="card">
+                  <div class="card-head"><h3>预览</h3><small>实时</small></div>
+                  <div class="card-body">
+                    <div class="preview-paper">　　雨下得很大，风把镇口老槐树的影子按在路面上。沈青拖着行李箱站在路灯下。</div>
+                    <div class="tip">字号/行距/字体写入编辑设置；设置通过同步协议在各端保持一致。页宽只影响桌面端编辑区。</div>
+                  </div>
+                </div>
+              </aside>
+            </div>
+          </div>
+        </section>
+
+        <!-- 历史版本 -->
+        <section class="screen" data-screen="history">
+          <div class="main-pad" style="overflow:auto">
+            <div class="page-head">
+              <div><h1>历史版本</h1><p>第一章 雨夜 · 自动快照每章保留最近 100 条，手动快照不自动删除</p></div>
+              <div style="display:flex; gap:8px"><button class="btn" data-goto="editor">返回编辑</button><button class="btn primary" data-toast="已保存手动快照（原型示意）">＋ 保存当前版本</button></div>
+            </div>
+            <div class="history-layout">
+              <div class="history-list" id="historyList">
+                <div class="hist-item on" data-hist-title="自动快照 · 19:35" data-hist-body="　　雨下得很大，风把镇口老槐树的影子按在路面上。沈青拖着行李箱站在路灯下，抬头看见那扇熟悉的木门——门缝里有光。&#10;　　他离开这里七年，记忆里的门环已经换成了新的。"><div class="h-top"><b>自动快照</b><span class="tag">auto</span></div><div class="h-meta"><span>12-29 19:35</span><span>1,168 字</span><span>revision 13</span></div></div>
+                <div class="hist-item" data-hist-title="手动快照 · 18:52" data-hist-body="　　雨下得很大，风把镇口老槐树的影子按在路面上。沈青拖着行李箱站在路灯下，抬头看见那扇熟悉的木门。&#10;　　他离开这里七年，记忆里的门环已经换成了新的，铜色发亮。"><div class="h-top"><b>手动快照</b><span class="tag">manual</span></div><div class="h-meta"><span>12-29 18:52</span><span>备注：改完开头</span><span>1,040 字</span></div></div>
+                <div class="hist-item" data-hist-title="排版前快照 · 17:20" data-hist-body="  第一章 雨夜   &#10;&#10;雨下得很大，风把镇口老槐树的影子按在路面上。  &#10;沈青拖着行李箱站在路灯下。"><div class="h-top"><b>排版前快照</b><span class="tag">beforeFormat</span></div><div class="h-meta"><span>12-29 17:20</span><span>1,021 字</span></div></div>
+                <div class="hist-item" data-hist-title="自动快照 · 16:05" data-hist-body="　　雨下得很大。&#10;　　沈青站在路灯下，望着那扇熟悉的木门。"><div class="h-top"><b>自动快照</b><span class="tag">auto</span></div><div class="h-meta"><span>12-29 16:05</span><span>986 字</span></div></div>
+              </div>
+              <div class="hist-preview">
+                <div class="card-head"><h3 id="histPreviewTitle">自动快照 · 19:35</h3><small id="histPreviewMeta">12-29 19:35 · 1,168 字 · 只读预览</small></div>
+                <div class="hp-body" id="histPreviewBody">　　雨下得很大，风把镇口老槐树的影子按在路面上。沈青拖着行李箱站在路灯下，抬头看见那扇熟悉的木门——门缝里有光。
+　　他离开这里七年，记忆里的门环已经换成了新的。</div>
+                <div class="hp-foot"><span>恢复前会自动保存当前正文为 <b>beforeRestore</b> 快照；恢复作为一次正常修改同步。</span><span class="grow"></span><button class="btn" data-toast="复制快照文本（原型示意）">复制</button><button class="btn primary" data-toast="恢复此版本（原型示意）">恢复此版本</button></div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 导出/备份 -->
+        <section class="screen" data-screen="backup">
+          <div class="main-pad" style="overflow:auto">
+            <div class="page-head">
+              <div><h1>导出与备份</h1><p>导出由自建服务生成，保证手机和电脑下载到的文件字节一致；备份可整库导入恢复</p></div>
+              <div class="sync-ok" style="font-size:12px"><span class="dot"></span> 已同步 · 可导出</div>
+            </div>
+            <div class="backup-layout">
+              <div class="card">
+                <div class="card-head"><h3>导出作品</h3><small>雨夜归人 · 正文 20,431 字 + 大纲 1,840 字</small></div>
+                <div class="card-body export-form">
+                  <div class="format-seg" data-format-seg>
+                    <button class="on" data-format="txt"><b>TXT</b><small>纯文本 · 逐字节稳定</small></button>
+                    <button data-format="docx"><b>DOCX</b><small>WPS / Word 可开</small></button>
+                    <button data-format="pdf"><b>PDF</b><small>A4 · 内嵌中文字体</small></button>
+                  </div>
+                  <div>
+                    <div class="panel-title">包含内容</div>
+                    <label class="opt-row"><input type="checkbox" checked>书名 / 作者 / 简介</label>
+                    <label class="opt-row"><input type="checkbox" checked>大纲（不计入正文字数）</label>
+                    <label class="opt-row"><input type="checkbox" checked>卷名</label>
+                    <label class="opt-row"><input type="checkbox" checked>章节标题</label>
+                  </div>
+                  <div class="export-note">离线时导出按钮置灰：导出与备份由服务端生成，联网后可用。<br>文件名：雨夜归人_TXT_20261229-1942.txt（按上次同步时间示意）</div>
+                  <div style="display:flex; gap:8px; align-items:center">
+                    <button class="btn primary" id="exportBtn" data-toast="开始导出 TXT（原型示意）">导出 TXT</button>
+                    <button class="btn" data-toast="预览导出内容（原型示意）">预览</button>
+                    <span class="muted" style="font-size:11px; margin-left:auto">最近导出：12-29 19:42 · TXT</span>
+                  </div>
+                </div>
+              </div>
+              <div style="display:flex; flex-direction:column; gap:14px">
+                <div class="card">
+                  <div class="card-head"><h3>全量备份</h3><small>包含全部作品/快照/设置/墓碑</small></div>
+                  <div class="card-body">
+                    <div class="backup-row">
+                      <div class="bl"><b>导出备份 ZIP</b><small>manifest.json + data.json，带 sha256 校验；建议每周导出一次并留存到本机以外。</small></div>
+                      <button class="btn primary small" data-toast="生成并下载备份 ZIP（原型示意）">导出备份</button>
+                    </div>
+                    <div class="backup-row">
+                      <div class="bl"><b>导入备份 ZIP</b><small>校验通过后整库替换；导入前服务端自动保存当前库快照，可回滚。</small></div>
+                      <button class="btn small" data-toast="选择备份文件（原型示意）">导入备份</button>
+                    </div>
+                    <div class="backup-row">
+                      <div class="bl"><b>服务端每日备份</b><small>每天 03:30 自动热备份，保留 14 天；最近成功：今天 03:30（示意）。</small></div>
+                      <span class="tag">正常</span>
+                    </div>
+                  </div>
+                </div>
+                <div class="card">
+                  <div class="card-head"><h3>安全提示</h3><small>备份包含全部正文</small></div>
+                  <div class="card-body">
+                    <div class="recent-export">• 备份 ZIP 含全部内容，请保存在只有你能访问的位置。<br>• 导入会覆盖服务端现有数据，操作前请先同步并导出当前备份。<br>• 客户端离线未同步的本地草稿不在服务端备份内，先联网同步。</div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 同步冲突 -->
+        <section class="screen conflict-screen" data-screen="conflict">
+          <div class="conflict-bg">
+            <div class="editor-top">
+              <button class="icon-btn"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button>
+              <div class="crumb"><span>雨夜归人</span><span>/</span><span>第一卷 归来</span></div>
+              <input class="chapter-name" value="第一章 雨夜" aria-label="章节标题">
+              <span class="grow"></span>
+              <span class="save-pill sync-warn" style="background:var(--warn-soft);color:var(--warn)"><span class="dot"></span> 有冲突待处理</span>
+            </div>
+            <div class="editor-col" style="padding-top:40px">
+              <div class="editor-paper"><div class="editor-text"><p class="chapter-title">第一章 雨夜</p><p>　　雨下得很大，风把镇口老槐树的影子按在路面上。沈青拖着行李箱站在路灯下，抬头看见那扇熟悉的木门——门缝里有光。</p><p>　　他离开这里七年，记忆里的门环已经换成了新的，铜色发亮，像是有人天天擦。</p><p>　　“回来啦。”</p><p>　　门开了，林晚撑着一把旧伞，伞沿垂着水珠。她没有问他这些年去了哪里，只侧过身，让出一条窄窄的路。</p></div></div>
+            </div>
+          </div>
+          <div class="conflict-banner"><span>⚠</span> 本章在另一台设备上有更新的修改：两份内容都已保留，请选择如何处理。</div>
+          <div class="conflict-modal-wrap" id="conflictWrap">
+            <div class="conflict-modal">
+              <div class="cm-head">
+                <div class="cm-icon"><svg viewBox="0 0 24 24"><path d="M12 4l9 16H3L12 4z"/><path d="M12 10v4.5"/><circle cx="12" cy="17.3" r=".7" fill="currentColor"/></svg></div>
+                <div><h2>同步冲突 · 第一章 雨夜</h2><p>云端版本（来自 vivo X Fold3，19:38）与本机版本（Chrome 桌面，19:40）不同。系统没有覆盖任何一份；本机版本已保存为冲突副本。</p></div>
+              </div>
+              <div class="cm-versions">
+                <div class="ver-card">
+                  <div class="vc-head"><b>云端版本（主章节）</b><span class="tag">vivo X Fold3 · 19:38</span></div>
+                  <div class="vc-body">　　雨下得很大……<mark>林晚撑着一把旧伞</mark>，伞沿垂着水珠。她没有问他这些年去了哪里，只侧过身，让出一条窄窄的路。&#10;　　“信我收好了。”</div>
+                </div>
+                <div class="ver-card">
+                  <div class="vc-head"><b>本机版本（冲突副本）</b><span class="tag">Chrome 桌面 · 19:40</span></div>
+                  <div class="vc-body">　　雨下得很大……<mark class="b">林晚把伞往他那边偏了偏</mark>，伞沿垂着水珠。她没有问他这些年去了哪里，只侧过身，让出一条窄窄的路。&#10;　　“信我收好了，明天再看。”</div>
+                </div>
+              </div>
+              <div class="cm-actions">
+                <button class="btn" data-resolve="keep_both">保留两份</button>
+                <button class="btn" data-resolve="use_copy">用本机版本覆盖（自动备份云端）</button>
+                <button class="btn primary" data-resolve="keep_server">以云端为准（副本进回收站）</button>
+              </div>
+              <div class="cm-foot">标题格式：<code>第一章 雨夜（冲突副本·Chrome 桌面·2026-12-29 19:40）</code>；无论选哪种处理，两份文本都不会被永久删除，可在回收站或快照里找回。</div>
+            </div>
+          </div>
+          <div class="conflict-resolved" id="conflictResolved">✓ 冲突已处理（原型示意）——可继续编辑；提示会同步消失。</div>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <div class="proto-foot">
+    说明：这是 Phase 0 静态线框（非最终视觉与交互）。覆盖：书架、书卷章目录（正文/大纲）、编辑器（纯文本 + 自动保存 + 字数 + 快捷栏）、设置（主题/字体/字号/行距/页宽）、历史版本（列表 + 只读预览 + 恢复入口）、导出/备份（TXT/DOCX/PDF + 全量 ZIP）、同步冲突（双版本 + 三种处理）。字体/字号/行距滑块与主题切换可点选预览。
+  </div>
+  <div class="toast" id="toast"></div>
+
+  <script>
+  (function(){
+    const nav = document.getElementById('screenNav');
+    const screens = Array.from(document.querySelectorAll('.screen'));
+    function showScreen(name){
+      screens.forEach(s => s.classList.toggle('active', s.dataset.screen === name));
+      nav.querySelectorAll('button').forEach(b => b.classList.toggle('active', b.dataset.target === name));
+    }
+    nav.addEventListener('click', e => { const b = e.target.closest('button'); if (b && b.dataset.target) showScreen(b.dataset.target); });
+    document.querySelectorAll('[data-goto]').forEach(el => el.addEventListener('click', e => { e.preventDefault(); showScreen(el.dataset.goto); }));
+
+    const toast = document.getElementById('toast');
+    let toastTimer = null;
+    document.addEventListener('click', e => {
+      const el = e.target.closest('[data-toast]');
+      if (el) { e.preventDefault(); toast.textContent = el.dataset.toast; toast.classList.add('show'); clearTimeout(toastTimer); toastTimer = setTimeout(() => toast.classList.remove('show'), 1800); }
+    });
+
+    // 设置：主题、字体、字号、行距、页宽、分段按钮、开关
+    const frame = document.getElementById('appFrame');
+    const rootStyle = document.documentElement.style;
+    document.querySelectorAll('[data-theme-set]').forEach(btn => btn.addEventListener('click', () => {
+      document.querySelectorAll('[data-theme-set]').forEach(b => b.classList.remove('on'));
+      btn.classList.add('on');
+      frame.dataset.theme = btn.dataset.themeSet;
+    }));
+    document.querySelectorAll('.seg button').forEach(btn => btn.addEventListener('click', () => {
+      const seg = btn.closest('.seg');
+      seg.querySelectorAll('button').forEach(b => b.classList.remove('on'));
+      btn.classList.add('on');
+      if (btn.dataset.font) {
+        const fonts = { sans: 'ui-sans-serif,"PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans SC",sans-serif', serif: '"Songti SC","Noto Serif SC","Source Han Serif SC",SimSun,serif', mono: 'ui-monospace,"SFMono-Regular",Menlo,Consolas,monospace' };
+        frame.style.setProperty('--editor-font', fonts[btn.dataset.font]);
+      }
+      if (btn.dataset.width) frame.style.setProperty('--editor-width', btn.dataset.width + 'px');
+    }));
+    const fontRange = document.getElementById('fontSize');
+    const lineRange = document.getElementById('lineHeight');
+    fontRange.addEventListener('input', () => { frame.style.setProperty('--editor-font-size', fontRange.value + 'px'); document.getElementById('fontSizeVal').textContent = fontRange.value + ' px'; });
+    lineRange.addEventListener('input', () => { frame.style.setProperty('--editor-line-height', lineRange.value); document.getElementById('lineHeightVal').textContent = lineRange.value; });
+    document.querySelectorAll('.switch').forEach(sw => sw.addEventListener('click', () => sw.classList.toggle('on')));
+
+    // 历史列表
+    const histItems = Array.from(document.querySelectorAll('.hist-item'));
+    histItems.forEach(it => it.addEventListener('click', () => {
+      histItems.forEach(x => x.classList.remove('on')); it.classList.add('on');
+      document.getElementById('histPreviewTitle').textContent = it.dataset.histTitle;
+      document.getElementById('histPreviewBody').textContent = (it.dataset.histBody || '').replace(/&#10;/g, '\n');
+      document.getElementById('histPreviewMeta').textContent = it.querySelector('.h-meta').innerText.replace(/\s+/g, ' · ') + ' · 只读预览';
+    }));
+
+    // 导出格式
+    document.querySelectorAll('[data-format-seg] button').forEach(btn => btn.addEventListener('click', () => {
+      document.querySelectorAll('[data-format-seg] button').forEach(b => b.classList.remove('on'));
+      btn.classList.add('on');
+      const btnExp = document.getElementById('exportBtn');
+      const fmt = btn.dataset.format.toUpperCase();
+      btnExp.textContent = '导出 ' + fmt;
+      btnExp.dataset.toast = '开始导出 ' + fmt + '（原型示意）';
+    }));
+
+    // 冲突解决
+    document.querySelectorAll('[data-resolve]').forEach(btn => btn.addEventListener('click', () => {
+      const map = { keep_both: '保留两份（原型示意）', use_copy: '用本机版本覆盖，云端旧版已自动快照（原型示意）', keep_server: '以云端为准，副本已移入回收站（原型示意）' };
+      document.getElementById('conflictWrap').style.display = 'none';
+      const resolved = document.getElementById('conflictResolved');
+      resolved.style.display = 'flex';
+      resolved.textContent = '✓ ' + (map[btn.dataset.resolve] || '冲突已处理') + ' —— 可继续编辑；提示会同步消失。';
+      toast.textContent = map[btn.dataset.resolve] || '已处理'; toast.classList.add('show'); setTimeout(() => toast.classList.remove('show'), 1800);
+    }));
+  })();
+  </script>
+</body>
+</html>

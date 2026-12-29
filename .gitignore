@@ -1,0 +1,12 @@
+node_modules/
+dist/
+dev-dist/
+.vite/
+*.log
+.env
+.DS_Store
+# local runtime data / secrets
+server/data/
+*.db
+*.db-wal
+*.db-shm

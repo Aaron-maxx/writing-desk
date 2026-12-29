@@ -1,0 +1,157 @@
+import { nowIso, APP_VERSION, sha256Hex, sanitizeFilename, formatLocalStamp, errorResponse } from './util.js';
+import { pullChanges, pushMutations, resolveConflict } from './sync.js';
+import { ensureDevice, getEpoch, maxSeq, rowToDevice, setMeta } from './db.js';
+import { getBooksList, getBookDetail, getBookExportData, getChapter, getSnapshots, getConflicts, getDevices } from './repo.js';
+import { buildTxt, normalizeExportOptions } from './export/txt.js';
+import { buildDocx } from './export/docx.js';
+import { buildPdf } from './export/pdf.js';
+import { exportBackupZip, importBackupZip } from './backup.js';
+
+const HTTP_STATUS = {
+  'bad-request': 400,
+  'unauthorized': 401,
+  'not-found': 404,
+  'conflict': 409,
+  'payload-too-large': 413,
+  'validation-failed': 422,
+  'rate-limited': 429,
+  'service-unavailable': 503,
+};
+
+export function sendError(reply, err) {
+  const code = err?.code && HTTP_STATUS[err.code] ? err.code : 'internal';
+  const status = HTTP_STATUS[code] || 500;
+  const message = status === 500 ? '服务器内部错误' : (err?.message || '请求失败');
+  if (status === 500) console.error('[write-server] error:', err?.stack || err);
+  return reply.code(status).send({ ok: false, error: { code, message } });
+}
+
+export function registerApi(fastify, { db, backupDir = process.env.WRITE_BACKUP_DIR || '/root/backups/写作台' }) {
+  fastify.get('/health', async () => ({ ok: true, version: APP_VERSION, time: nowIso() }));
+
+  fastify.get('/sync/pull', async (req) => {
+    const { since = '0', limit = '200', deviceId = '', deviceName = '' } = req.query || {};
+    if (deviceId) ensureDevice(db, String(deviceId), String(deviceName || ''), 'web');
+    return pullChanges(db, { since: Number(since), limit: Number(limit) });
+  });
+
+  fastify.post('/sync/push', async (req, reply) => {
+    try {
+      return pushMutations(db, req.body || {});
+    } catch (err) {
+      return sendError(reply, err);
+    }
+  });
+
+  fastify.get('/books', async () => ({ ok: true, books: getBooksList(db) }));
+
+  fastify.get('/books/:bookId', async (req, reply) => {
+    const withContent = ['1', 'true', 'yes'].includes(String(req.query?.withContent || '').toLowerCase());
+    const book = getBookDetail(db, req.params.bookId, withContent);
+    if (!book) return sendError(reply, errorResponse('not-found', '作品不存在'));
+    return { ok: true, book };
+  });
+
+  fastify.get('/chapters/:chapterId', async (req, reply) => {
+    const includeDeleted = ['1', 'true', 'yes'].includes(String(req.query?.includeDeleted || '').toLowerCase());
+    const chapter = getChapter(db, req.params.chapterId, includeDeleted);
+    if (!chapter) return sendError(reply, errorResponse('not-found', '章节不存在'));
+    return { ok: true, chapter };
+  });
+
+  fastify.get('/chapters/:chapterId/snapshots', async (req) => {
+    const limitRaw = Number(req.query?.limit || 50);
+    const limit = Math.min(200, Math.max(1, Number.isFinite(limitRaw) ? Math.trunc(limitRaw) : 50));
+    const withContent = ['1', 'true', 'yes'].includes(String(req.query?.withContent || '').toLowerCase());
+    return { ok: true, snapshots: getSnapshots(db, req.params.chapterId, limit, withContent) };
+  });
+
+  fastify.get('/conflicts', async (req) => {
+    const status = req.query?.status === 'all' ? 'all' : 'open';
+    return { ok: true, conflicts: getConflicts(db, status) };
+  });
+
+  fastify.post('/conflicts/:id/resolve', async (req, reply) => {
+    try {
+      const { resolution, deviceId = 'server', deviceName = '' } = req.body || {};
+      return resolveConflict(db, req.params.id, resolution, String(deviceId), String(deviceName));
+    } catch (err) {
+      return sendError(reply, err);
+    }
+  });
+
+  fastify.post('/export', async (req, reply) => {
+    try {
+      const { bookId, format = 'txt', options = {} } = req.body || {};
+      if (!bookId) throw errorResponse('bad-request', '缺少 bookId');
+      if (!['txt', 'docx', 'pdf'].includes(format)) throw errorResponse('bad-request', 'format 只能是 txt/docx/pdf');
+      const data = getBookExportData(db, String(bookId));
+      if (!data) throw errorResponse('not-found', '作品不存在或已删除');
+      const opts = normalizeExportOptions(options);
+      let buffer;
+      let mime;
+      let ext;
+      if (format === 'txt') {
+        buffer = Buffer.from(buildTxt(data, opts), 'utf8');
+        mime = 'text/plain; charset=utf-8';
+        ext = 'txt';
+      } else if (format === 'docx') {
+        buffer = await buildDocx(data, opts);
+        mime = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+        ext = 'docx';
+      } else {
+        buffer = await buildPdf(data, opts);
+        mime = 'application/pdf';
+        ext = 'pdf';
+      }
+      const stamp = formatLocalStamp(new Date());
+      const filename = `${sanitizeFilename(data.book.title)}_${ext.toUpperCase()}_${stamp}.${ext}`;
+      reply.header('Content-Type', mime);
+      reply.header('Content-Disposition', `attachment; filename="export.${ext}"; filename*=UTF-8''${encodeURIComponent(filename)}`);
+      reply.header('X-Content-SHA256', sha256Hex(buffer));
+      reply.header('Cache-Control', 'no-store');
+      return reply.send(buffer);
+    } catch (err) {
+      return sendError(reply, err);
+    }
+  });
+
+  fastify.get('/backup/export', async (req, reply) => {
+    const { buffer } = exportBackupZip(db);
+    const stamp = formatLocalStamp(new Date());
+    const filename = `写作台备份_${stamp}.zip`;
+    reply.header('Content-Type', 'application/zip');
+    reply.header('Content-Disposition', `attachment; filename="backup.zip"; filename*=UTF-8''${encodeURIComponent(filename)}`);
+    reply.header('X-Content-SHA256', sha256Hex(buffer));
+    reply.header('Cache-Control', 'no-store');
+    return reply.send(buffer);
+  });
+
+  fastify.post('/backup/import', async (req, reply) => {
+    try {
+      if (!req.isMultipart || !req.isMultipart()) throw errorResponse('bad-request', '需要 multipart/form-data 文件上传');
+      const file = await req.file();
+      if (!file) throw errorResponse('bad-request', '缺少 file 字段');
+      const buffer = await file.toBuffer();
+      const result = await importBackupZip(db, buffer, { backupDir });
+      return result;
+    } catch (err) {
+      if (err?.code === 'FST_REQ_FILE_TOO_LARGE' || err?.code === 'FST_FILES_LIMIT') return sendError(reply, errorResponse('payload-too-large', '备份 ZIP 超过 100MB'));
+      return sendError(reply, err);
+    }
+  });
+
+  fastify.get('/devices', async () => ({ ok: true, devices: getDevices(db) }));
+
+  fastify.patch('/devices/:id', async (req, reply) => {
+    const name = String(req.body?.name || '').trim().slice(0, 40);
+    if (!name) return sendError(reply, errorResponse('validation-failed', '设备名不能为空'));
+    const existing = db.prepare('SELECT * FROM devices WHERE id = ?').get(req.params.id);
+    if (!existing) return sendError(reply, errorResponse('not-found', '设备不存在'));
+    db.prepare('UPDATE devices SET name = ? WHERE id = ?').run(name, req.params.id);
+    return { ok: true, device: rowToDevice(db.prepare('SELECT * FROM devices WHERE id = ?').get(req.params.id)) };
+  });
+
+  // 额外只读状态端点（本地运维用，经 nginx 时仍受站点 basic auth 保护）
+  fastify.get('/sync/meta', async () => ({ ok: true, epoch: getEpoch(db), nextSeq: maxSeq(db) }));
+}

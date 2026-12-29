@@ -1,0 +1,14 @@
+{
+  "name": "writing-desk",
+  "version": "0.1.0",
+  "private": true,
+  "packageManager": "pnpm@12.25.1",
+  "description": "写作台：私有本地优先写作应用（Web PWA + 自建 Fastify/SQLite 服务）",
+  "scripts": {
+    "dev:server": "pnpm --filter @writing-desk/server dev",
+    "dev:web": "pnpm --filter @writing-desk/web dev",
+    "build": "pnpm --filter @writing-desk/server build && pnpm --filter @writing-desk/web build",
+    "test": "pnpm --filter @writing-desk/server test && pnpm --filter @writing-desk/web test",
+    "start": "pnpm --filter @writing-desk/server start"
+  }
+}
