@@ -483,7 +483,7 @@ fun BookContent(
                         )
                     }
                     item(key = "outlineList") {
-                        AnimatedVisibility(
+                        androidx.compose.animation.AnimatedVisibility(
                             visible = outlineExpanded,
                             enter = expandVertically(animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec()) + fadeIn(
                                 animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),

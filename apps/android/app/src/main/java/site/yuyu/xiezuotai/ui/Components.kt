@@ -120,13 +120,14 @@ fun SyncStatusBar(
         )
         else -> SyncVisual(Icons.Filled.CloudSync, "尚未同步", false, false)
     }
+    val motionScheme = MaterialTheme.motionScheme
     Row(
         modifier = modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         AnimatedContent(
             targetState = visual,
-            transitionSpec = { fadeOnlyTransition() },
+            transitionSpec = { fadeOnlyTransition(motionScheme) },
             label = "syncIcon",
         ) { v ->
             Icon(
@@ -139,7 +140,7 @@ fun SyncStatusBar(
         Spacer(Modifier.size(8.dp))
         AnimatedContent(
             targetState = visual,
-            transitionSpec = { fadeOnlyTransition() },
+            transitionSpec = { fadeOnlyTransition(motionScheme) },
             modifier = Modifier.weight(1f),
             label = "syncText",
         ) { v ->

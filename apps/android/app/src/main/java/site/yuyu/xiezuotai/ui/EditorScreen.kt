@@ -59,6 +59,7 @@ import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingToolbarDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -129,7 +130,7 @@ import kotlin.math.roundToInt
  */
 interface EditorActions {
     fun beginEditor(chapterId: String, initialText: String) {}
-    fun rememberPosition(bookId: String, chapterId: String) {}
+    suspend fun rememberPosition(bookId: String, chapterId: String) {}
     fun onEditorTextChanged(chapterId: String, text: String) {}
     fun flushEditorAsync() {}
     suspend fun flushEditor() {}
@@ -169,7 +170,7 @@ fun EditorScreen(
     val actions = remember(vm, messenger, onBack, onOpenSettings, scope) {
         object : EditorActions {
             override fun beginEditor(chapterId: String, initialText: String) = vm.beginEditor(chapterId, initialText)
-            override fun rememberPosition(bookId: String, chapterId: String) = vm.rememberPosition(bookId, chapterId)
+            override suspend fun rememberPosition(bookId: String, chapterId: String) = vm.rememberPosition(bookId, chapterId)
             override fun onEditorTextChanged(chapterId: String, text: String) = vm.onEditorTextChanged(chapterId, text)
             override fun flushEditorAsync() = vm.flushEditorAsync()
             override suspend fun flushEditor() = vm.flushEditor()
@@ -530,6 +531,8 @@ fun EditorContent(
     val bookWords = otherBody + liveWc
     val speed = if (daily.activeMs > 0) (daily.added / (daily.activeMs / 60000.0)).roundToInt() else 0
 
+    val motionScheme = MaterialTheme.motionScheme
+
     // 保留 historyVersion 读取，保证撤销/重做按钮的 enabled 状态随历史栈更新
     val canUndo = historyVersion >= 0 && history.canUndo()
     val canRedo = historyVersion >= 0 && history.canRedo()
@@ -587,7 +590,7 @@ fun EditorContent(
                 actions = {
                     AnimatedContent(
                         targetState = saved,
-                        transitionSpec = { fadeOnlyTransition() },
+                        transitionSpec = { fadeOnlyTransition(motionScheme) },
                         label = "saveState",
                     ) { isSaved ->
                         IconButton(onClick = {

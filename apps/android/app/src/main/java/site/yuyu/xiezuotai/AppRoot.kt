@@ -107,9 +107,10 @@ fun AppRoot(vm: AppViewModel) {
                 }
             }
 
+            val motionScheme = MaterialTheme.motionScheme
             AnimatedContent(
                 targetState = stack.last(),
-                transitionSpec = { sharedAxisTransition(forward = direction >= 0) },
+                transitionSpec = { sharedAxisTransition(forward = direction >= 0, motionScheme = motionScheme) },
                 modifier = Modifier.fillMaxSize().graphicsLayer {
                     val p = backProgress
                     scaleX = 1f - 0.05f * p

@@ -12,6 +12,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MotionScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
@@ -22,10 +23,9 @@ import androidx.compose.ui.unit.IntOffset
  * Standard 0.9/1400），淡入淡出用 fastEffectsSpec（spring 1.0/3800）。
  * Compose 动画会自动读取系统 MotionDurationScale；系统关闭动画时自动退化为直接到位。
  */
-@Composable
-fun AnimatedContentTransitionScope<*>.sharedAxisTransition(forward: Boolean): ContentTransform {
-    val spatial = MaterialTheme.motionScheme.fastSpatialSpec<IntOffset>()
-    val effects = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
+fun AnimatedContentTransitionScope<*>.sharedAxisTransition(forward: Boolean, motionScheme: MotionScheme): ContentTransform {
+    val spatial = motionScheme.fastSpatialSpec<IntOffset>()
+    val effects = motionScheme.fastEffectsSpec<Float>()
     val enter = slideInHorizontally(animationSpec = spatial) { width ->
         if (forward) width / 10 else -width / 10
     } + fadeIn(animationSpec = effects)
@@ -53,8 +53,7 @@ fun rememberPressScale(
 }
 
 /** 内容淡入/淡出（状态文字、图标切换）：用 fastEffectsSpec，短且不位移。 */
-@Composable
-fun AnimatedContentTransitionScope<*>.fadeOnlyTransition(): ContentTransform {
-    val effects = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
+fun AnimatedContentTransitionScope<*>.fadeOnlyTransition(motionScheme: MotionScheme): ContentTransform {
+    val effects = motionScheme.fastEffectsSpec<Float>()
     return fadeIn(animationSpec = effects) togetherWith fadeOut(animationSpec = effects)
 }

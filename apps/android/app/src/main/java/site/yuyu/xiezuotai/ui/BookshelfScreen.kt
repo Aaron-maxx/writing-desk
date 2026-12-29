@@ -266,7 +266,7 @@ fun BookshelfContent(
                         val words = chapters
                             .filter { it.bookId == b.id && it.kind == "body" && it.deletedAt == null }
                             .sumOf { it.wordCount }
-                        AnimatedVisibility(
+                        androidx.compose.animation.AnimatedVisibility(
                             visible = entered,
                             enter = fadeIn(animationSpec = effects) + scaleIn(animationSpec = spatial, initialScale = 0.96f),
                         ) {
