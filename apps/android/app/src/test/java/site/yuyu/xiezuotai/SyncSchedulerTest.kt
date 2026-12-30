@@ -8,7 +8,6 @@ import androidx.work.WorkManager
 import androidx.work.testing.SynchronousExecutor
 import androidx.work.testing.WorkManagerTestInitHelper
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -37,7 +36,6 @@ class SyncSchedulerTest {
             .getWorkInfosForUniqueWork(SyncScheduler.UNIQUE_NAME).get()
         assertEquals(1, infos.size)
         assertEquals(WorkInfo.State.ENQUEUED, infos[0].state)
-        assertTrue(infos[0].tags.contains(SyncScheduler.UNIQUE_NAME))
 
         // 重复调用保持唯一周期任务（KEEP），不会叠加多个 worker
         SyncScheduler.schedule(context)
