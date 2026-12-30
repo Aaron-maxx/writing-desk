@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { EditorState, Compartment, Prec } from '@codemirror/state';
 import { Decoration, type DecorationSet, EditorView, ViewPlugin, keymap, type ViewUpdate } from '@codemirror/view';
-import { defaultKeymap, history, historyKeymap } from '@codemirror/commands';
+import { defaultKeymap, history, historyKeymap, undo, redo } from '@codemirror/commands';
 import type { AppSettings, Chapter } from './types';
 import { countWords, formatText } from './shared';
 
@@ -59,6 +59,30 @@ const FONT_STACKS: Record<string, string> = {
   mono: 'ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace',
 };
 
+function toCodeMirrorKey(binding: string, fallback: string): string {
+  const raw = (binding || fallback || '').trim();
+  const parts = raw.split('+').map((s) => s.trim()).filter(Boolean);
+  if (!parts.length) return fallback;
+  return parts.map((part, i) => {
+    const p = part.toLowerCase();
+    if (p === 'ctrl' || p === 'control' || p === 'meta' || p === 'cmd' || p === 'command') return 'Mod';
+    if (p === 'shift') return 'Shift';
+    if (p === 'alt' || p === 'option') return 'Alt';
+    if (p === 'space') return 'Space';
+    if (i === parts.length - 1 && part.length === 1) return part.toLowerCase();
+    return part;
+  }).join('-');
+}
+
+function buildP1Keymap(km: AppSettings['shortcut.keymap'], onFind: () => void, onFormat: () => void) {
+  return keymap.of([
+    { key: toCodeMirrorKey(km.find, 'Ctrl+F'), run: () => { onFind(); return true; } },
+    { key: toCodeMirrorKey(km.format, 'Ctrl+Shift+L'), run: () => { onFormat(); return true; } },
+    { key: toCodeMirrorKey(km.undo, 'Ctrl+Z'), run: (view) => undo(view) },
+    { key: toCodeMirrorKey(km.redo, 'Ctrl+Y'), run: (view) => redo(view) },
+  ]);
+}
+
 export default function Editor({
   chapter, settings, refreshKey, bookWordCount, outlineWordCount, todayAdded, writingSpeed,
   onChange, onBeforeFormat, onManualSnapshot, onWordCount,
@@ -74,6 +98,9 @@ export default function Editor({
   const suppressChangeRef = useRef(false);
 
   const searchCompartment = useMemo(() => new Compartment(), []);
+  const keymapCompartment = useMemo(() => new Compartment(), []);
+  const openFindRef = useRef<() => void>(() => {});
+  const openFormatRef = useRef<() => void>(() => {});
   const [searchOpen, setSearchOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [caseSensitive, setCaseSensitive] = useState(false);
@@ -131,6 +158,7 @@ export default function Editor({
       extensions: [
         history(),
         enterKeymap,
+        keymapCompartment.of(buildP1Keymap(settings['shortcut.keymap'], () => openFindRef.current(), () => openFormatRef.current())),
         keymap.of([...defaultKeymap, ...historyKeymap]),
         EditorView.lineWrapping,
         EditorView.theme({
@@ -232,6 +260,17 @@ export default function Editor({
     if (view) { try { view.requestMeasure(); } catch { /* ignore */ } }
   }, [settings]);
 
+  // 自定义快捷键变化时重新配置 CodeMirror keymap
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view) return;
+    view.dispatch({
+      effects: keymapCompartment.reconfigure(
+        buildP1Keymap(settings['shortcut.keymap'], () => openFindRef.current(), () => openFormatRef.current()),
+      ),
+    });
+  }, [settings['shortcut.keymap'], keymapCompartment]);
+
   const focusEditor = () => viewRef.current?.focus();
 
   const selectMatch = (index: number) => {
@@ -296,6 +335,12 @@ export default function Editor({
     const before = view.state.doc.toString();
     const after = formatText(before);
     setFormatPreview({ before, after });
+  };
+
+  openFormatRef.current = openFormatPreview;
+  openFindRef.current = () => {
+    setSearchOpen(true);
+    window.setTimeout(() => document.getElementById('find-input')?.focus(), 30);
   };
 
   const applyFormat = async () => {

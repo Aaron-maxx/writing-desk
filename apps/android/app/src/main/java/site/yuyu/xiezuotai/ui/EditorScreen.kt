@@ -10,9 +10,11 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -141,6 +143,7 @@ interface EditorActions {
     fun onSync() {}
     fun onBack() {}
     fun onOpenSettings() {}
+    fun openChapter(chapterId: String) {}
     fun showMessage(message: String) {}
 }
 
@@ -151,6 +154,7 @@ fun EditorScreen(
     chapterId: String,
     onBack: () -> Unit,
     onOpenSettings: () -> Unit,
+    onOpenChapter: (String) -> Unit = {},
 ) {
     val chapters by vm.chapters.collectAsState()
     val chapter = chapters.firstOrNull { it.id == chapterId && it.deletedAt == null }
@@ -168,7 +172,7 @@ fun EditorScreen(
     val hasCreds by vm.hasCredentials.collectAsState()
     val scope = rememberCoroutineScope()
 
-    val actions = remember(vm, messenger, onBack, onOpenSettings, scope) {
+    val actions = remember(vm, messenger, onBack, onOpenSettings, onOpenChapter, scope) {
         object : EditorActions {
             override fun beginEditor(chapterId: String, initialText: String) = vm.beginEditor(chapterId, initialText)
             override suspend fun rememberPosition(bookId: String, chapterId: String) = vm.rememberPosition(bookId, chapterId)
@@ -191,6 +195,7 @@ fun EditorScreen(
                 vm.flushEditorAsync()
                 onOpenSettings()
             }
+            override fun openChapter(chapterId: String) = onOpenChapter(chapterId)
             override fun showMessage(message: String) = messenger.show(message)
         }
     }
@@ -703,31 +708,89 @@ fun EditorContent(
                 modifier = Modifier.padding(horizontal = 20.dp),
                 color = MaterialTheme.colorScheme.outlineVariant,
             )
-            Box(Modifier.weight(1f).fillMaxWidth()) {
-                BasicTextField(
-                    value = textFieldValue,
-                    onValueChange = { newValue -> applyTextChange(newValue) },
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .focusRequester(focusRequester)
-                        .onFocusChanged { editorHasFocus = it.isFocused }
-                        .padding(horizontal = 20.dp, vertical = 14.dp),
-                    textStyle = editorTextStyle,
-                    visualTransformation = transformation,
-                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                    decorationBox = { innerTextField ->
-                        Box(Modifier.fillMaxSize()) {
-                            if (textFieldValue.text.isEmpty()) {
-                                Text(
-                                    "开始写作…",
-                                    style = editorTextStyle,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-                                )
+            BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+                val wideLayout = maxWidth >= 700.dp
+                val field: @Composable (Modifier) -> Unit = { modifier ->
+                    BasicTextField(
+                        value = textFieldValue,
+                        onValueChange = { newValue -> applyTextChange(newValue) },
+                        modifier = modifier
+                            .fillMaxSize()
+                            .focusRequester(focusRequester)
+                            .onFocusChanged { editorHasFocus = it.isFocused }
+                            .padding(horizontal = 20.dp, vertical = 14.dp),
+                        textStyle = editorTextStyle,
+                        visualTransformation = transformation,
+                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                        decorationBox = { innerTextField ->
+                            Box(Modifier.fillMaxSize()) {
+                                if (textFieldValue.text.isEmpty()) {
+                                    Text(
+                                        "开始写作…",
+                                        style = editorTextStyle,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                                    )
+                                }
+                                innerTextField()
                             }
-                            innerTextField()
+                        },
+                    )
+                }
+                if (wideLayout) {
+                    Row(Modifier.fillMaxSize()) {
+                        Column(
+                            modifier = Modifier
+                                .weight(0.34f)
+                                .fillMaxSize()
+                                .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                                .verticalScroll(rememberScrollState())
+                                .padding(8.dp),
+                        ) {
+                            Text(
+                                "目录",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                            )
+                            chapters.filter { it.bookId == chapter.bookId && it.deletedAt == null }
+                                .sortedWith(
+                                    compareBy<ChapterEntity> { if (it.kind == "outline") 0 else 1 }
+                                        .thenBy { it.sortOrder }.thenBy { it.createdAt },
+                                )
+                                .forEach { ch ->
+                                    val selected = ch.id == chapterId
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable { if (!selected) actions.openChapter(ch.id) }
+                                            .background(
+                                                if (selected) MaterialTheme.colorScheme.secondaryContainer
+                                                else MaterialTheme.colorScheme.surfaceContainerLow,
+                                                MaterialTheme.shapes.small,
+                                            )
+                                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text(
+                                            text = (if (ch.kind == "outline") "纲 · " else "") + ch.title.ifBlank { "未命名" },
+                                            style = MaterialTheme.typography.bodySmall,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        Text(
+                                            "${ch.wordCount}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                }
                         }
-                    },
-                )
+                        field(Modifier.weight(0.66f).fillMaxSize())
+                    }
+                } else {
+                    field(Modifier.fillMaxSize())
+                }
             }
             HorizontalDivider(
                 modifier = Modifier.padding(horizontal = 20.dp),

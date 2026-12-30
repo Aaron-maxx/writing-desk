@@ -71,6 +71,8 @@ data class ExportCallbacks(
     val onSync: () -> Unit = {},
     val onSaveTxt: () -> Unit = {},
     val onShareTxt: () -> Unit = {},
+    val onSaveDocxLocal: () -> Unit = {},
+    val onShareDocxLocal: () -> Unit = {},
     val onSaveDocx: () -> Unit = {},
     val onShareDocx: () -> Unit = {},
     val onSavePdf: () -> Unit = {},
@@ -207,6 +209,22 @@ fun ExportBackupScreen(
         }
     }
 
+    fun exportDocxLocal(share: Boolean) {
+        scope.launch {
+            busy = true
+            try {
+                val bytes = vm.buildLocalDocx(bookId) ?: throw IllegalStateException("作品不存在")
+                val name = safeFilename(book.title) + "_DOCX_" + stampNow() + ".docx"
+                val mime = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                if (share) shareBytes(name, mime, bytes) else launchSave(name, mime, bytes)
+            } catch (e: Exception) {
+                notify("离线导出 DOCX 失败：${e.message ?: "未知错误"}")
+            } finally {
+                busy = false
+            }
+        }
+    }
+
     fun exportBackup(share: Boolean) {
         scope.launch {
             busy = true
@@ -233,6 +251,8 @@ fun ExportBackupScreen(
             onSync = { vm.syncNow(manual = true) },
             onSaveTxt = { exportTxt(false) },
             onShareTxt = { exportTxt(true) },
+            onSaveDocxLocal = { exportDocxLocal(false) },
+            onShareDocxLocal = { exportDocxLocal(true) },
             onSaveDocx = { exportServer("docx", true) },
             onShareDocx = { exportServer("docx", false) },
             onSavePdf = { exportServer("pdf", true) },
@@ -326,9 +346,10 @@ fun ExportContent(
                 item(key = "txt") {
                     ExportSectionCard(
                         icon = Icons.Filled.Description,
-                        title = "TXT（离线可导出）",
-                        description = "用当前「导出默认选项」在手机本地生成 txt-v1 文本，逐字节与网页/服务端一致；可保存到本机或分享出去。",
+                        title = "TXT / DOCX（离线可导出）",
+                        description = "TXT 用当前「导出选项」在手机本地生成 txt-v1 文本，逐字节与网页/服务端一致；DOCX 也由本机离线生成（基础排版，Word/WPS 可打开）。均可保存到本机或分享。",
                     ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                             FilledTonalButton(
                                 onClick = callbacks.onSaveTxt,
@@ -348,6 +369,27 @@ fun ExportContent(
                                 Spacer(Modifier.size(8.dp))
                                 Text("分享", maxLines = 1)
                             }
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                            FilledTonalButton(
+                                onClick = callbacks.onSaveDocxLocal,
+                                enabled = !busy,
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Icon(Icons.Filled.Article, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.size(8.dp))
+                                Text("DOCX 保存", maxLines = 1)
+                            }
+                            OutlinedButton(
+                                onClick = callbacks.onShareDocxLocal,
+                                enabled = !busy,
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.size(8.dp))
+                                Text("DOCX 分享", maxLines = 1)
+                            }
+                        }
                         }
                     }
                 }
@@ -416,7 +458,7 @@ fun ExportContent(
                 }
                 item(key = "note") {
                     Text(
-                        "提示：离线时只能导出 TXT；DOCX/PDF 与备份需要联网并已在设置里填好站点账号密码。密码不会出现在导出文件或日志里。",
+                        "提示：离线时可导出 TXT 与基础 DOCX；服务端 DOCX / PDF（保留排版）与备份需要联网并已在设置里填好站点账号密码。密码不会出现在导出文件或日志里。",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),

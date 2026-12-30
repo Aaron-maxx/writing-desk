@@ -341,7 +341,7 @@ export async function resolveConflictRemote(conflictId: string, resolution: 'kee
   });
 }
 
-export async function fetchServerExport(bookId: string, format: 'txt' | 'docx' | 'pdf', options: Record<string, boolean>): Promise<{ blob: Blob; filename: string; sha256: string | null }> {
+export async function fetchServerExport(bookId: string, format: 'txt' | 'docx' | 'pdf' | 'md' | 'epub', options: Record<string, unknown>): Promise<{ blob: Blob; filename: string; sha256: string | null }> {
   let res: Response;
   try {
     res = await fetch(apiUrl('export'), {
@@ -386,4 +386,67 @@ export async function uploadBackupImport(file: File): Promise<any> {
 
 export async function listRecentConflictCount(): Promise<number> {
   return db.conflicts.filter((c) => !c.resolvedAt).count();
+}
+
+// ───────────── P1：搜索/替换、TXT 拆章、统计、WebDAV ─────────────
+
+export interface SearchSnippet { index: number; length: number; before: string; match: string; after: string }
+export interface SearchMatch {
+  chapterId: string; title: string; kind: string; volumeId: string | null;
+  count: number; snippets: SearchSnippet[];
+}
+export interface SearchResponse { ok: boolean; total: number; matches: SearchMatch[]; query: string; caseSensitive: boolean }
+export interface ReplaceResponse {
+  ok: boolean; totalReplaced: number;
+  chapters: { chapterId: string; title: string; replaced: number; snapshotId: string; revision: number; wordCount: number }[];
+  snapshots: unknown[];
+}
+export interface DailyStatsResponse {
+  ok: boolean; goal: number; today: number; weekTotal: number;
+  days: { date: string; words: number; devices: number; goal: number }[];
+}
+export interface TxtPreviewResponse {
+  ok: boolean; volumes: { title: string }[];
+  chapters: { title: string; content: string; volumeTitle: string; wordCount: number }[];
+  counts: { volumes: number; chapters: number };
+}
+
+export async function searchBookApi(bookId: string, q: string, caseSensitive: boolean): Promise<SearchResponse> {
+  return fetchJson<SearchResponse>(`search?bookId=${encodeURIComponent(bookId)}&q=${encodeURIComponent(q)}&caseSensitive=${caseSensitive ? '1' : '0'}`);
+}
+
+export async function replaceBookApi(payload: {
+  bookId: string; query: string; replacement: string; caseSensitive: boolean; deviceId: string;
+}): Promise<ReplaceResponse> {
+  return fetchJson<ReplaceResponse>('replace', { method: 'POST', body: JSON.stringify(payload) });
+}
+
+export async function previewTxtImportApi(text: string, title = ''): Promise<TxtPreviewResponse> {
+  return fetchJson<TxtPreviewResponse>('import/txt/preview', { method: 'POST', body: JSON.stringify({ text, title }) });
+}
+
+export async function importTxtBookApi(payload: {
+  title: string; author: string; intro: string; text: string; volumeTitle?: string; deviceId: string;
+}): Promise<{ ok: boolean; book: Book; counts: { volumes: number; chapters: number } }> {
+  return fetchJson('import/txt', { method: 'POST', body: JSON.stringify(payload) });
+}
+
+export async function pushDailyStats(payload: { deviceId: string; deviceName: string; date: string; words: number }): Promise<{ ok: boolean }> {
+  return fetchJson('stats/daily', { method: 'POST', body: JSON.stringify(payload) });
+}
+
+export async function fetchDailyStats(days = 84): Promise<DailyStatsResponse> {
+  return fetchJson<DailyStatsResponse>(`stats/daily?days=${days}`);
+}
+
+export async function fetchRemoteBackupStatus(): Promise<{ ok: boolean; configured: boolean; dir: string; host: string | null }> {
+  return fetchJson('backup/remote/status');
+}
+
+export async function uploadRemoteBackup(): Promise<any> {
+  return fetchJson('backup/remote/upload', { method: 'POST', body: '{}' });
+}
+
+export async function drillRemoteBackup(): Promise<any> {
+  return fetchJson('backup/remote/drill', { method: 'POST', body: '{}' });
 }

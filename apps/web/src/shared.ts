@@ -13,6 +13,9 @@ export const DEFAULT_SETTINGS: AppSettings = {
   'shortcut.punctuation': DEFAULT_PUNCTUATION,
   'shortcut.names': [],
   'shortcut.visible': true,
+  'shortcut.keymap': { save: 'Ctrl+S', find: 'Ctrl+F', format: 'Ctrl+Shift+L', undo: 'Ctrl+Z', redo: 'Ctrl+Y' },
+  'stats.dailyGoal': 2000,
+  'export.template': 'default',
   'export.options': { includeOutline: true, includeBookHeader: true, includeVolumeTitles: true, includeChapterTitles: true },
 };
 
@@ -58,6 +61,7 @@ export interface ExportOptions {
   includeBookHeader: boolean;
   includeVolumeTitles: boolean;
   includeChapterTitles: boolean;
+  template: 'default' | 'qimao';
 }
 
 export function normalizeExportOptions(options?: Partial<ExportOptions> | null): ExportOptions {
@@ -67,6 +71,7 @@ export function normalizeExportOptions(options?: Partial<ExportOptions> | null):
     includeBookHeader: o.includeBookHeader !== false,
     includeVolumeTitles: o.includeVolumeTitles !== false,
     includeChapterTitles: o.includeChapterTitles !== false,
+    template: o.template === 'qimao' ? 'qimao' : 'default',
   };
 }
 
@@ -86,6 +91,7 @@ export function buildTxtLocal(
   rawOptions?: Partial<ExportOptions>,
 ): string {
   const options = normalizeExportOptions(rawOptions);
+  if (options.template === 'qimao') return buildQimaoTxtLocal(book, volumesInput, chaptersInput, options);
   const volumes = volumesInput.filter((v) => v.bookId === book.id && !v.deletedAt);
   const chapters = chaptersInput.filter((c) => c.bookId === book.id && !c.deletedAt);
   const blocks: string[] = [];
@@ -132,7 +138,62 @@ export function buildTxtLocal(
   return `${finalBlocks.join('\n\n')}\n`;
 }
 
+function buildQimaoTxtLocal(book: Book, volumesInput: Volume[], chaptersInput: Chapter[], options: ExportOptions): string {
+  const volumes = volumesInput.filter((v) => v.bookId === book.id && !v.deletedAt);
+  const chapters = chaptersInput.filter((c) => c.bookId === book.id && !c.deletedAt);
+  const blocks: string[] = [];
+  if (options.includeBookHeader) {
+    const lines: string[] = [];
+    const title = normalizeNewlines(book.title ?? '').trim();
+    if (title) lines.push(`书名：${title}`);
+    const author = normalizeNewlines(book.author ?? '').trim();
+    if (author) lines.push(`作者：${author}`);
+    const intro = trimBlankEdges(book.intro ?? '');
+    if (intro) lines.push('简介：', intro);
+    if (lines.length) blocks.push(lines.join('\n'));
+  }
+  if (options.includeOutline) {
+    const outlines = chapters.filter((c) => c.kind === 'outline')
+      .sort((a, b) => (a.sortOrder - b.sortOrder) || String(a.createdAt).localeCompare(String(b.createdAt)));
+    const outBlocks = outlines.map((c) => chapterBlock(c, options)).filter((x): x is string => Boolean(x));
+    if (outBlocks.length) blocks.push('【大纲】', ...outBlocks);
+  }
+  const vols = volumes.sort((a, b) => (a.sortOrder - b.sortOrder) || String(a.createdAt).localeCompare(String(b.createdAt)));
+  const bodyBlocks: string[] = [];
+  let chapterNo = 0;
+  for (const vol of vols) {
+    if (options.includeVolumeTitles) {
+      const vt = trimBlankEdges(vol.title ?? '');
+      if (vt) bodyBlocks.push(vt);
+    }
+    const chs = chapters.filter((c) => c.kind === 'body' && c.volumeId === vol.id)
+      .sort((a, b) => (a.sortOrder - b.sortOrder) || String(a.createdAt).localeCompare(String(b.createdAt)));
+    for (const ch of chs) {
+      const content = trimBlankEdges(ch.content ?? '');
+      if (!content) continue;
+      chapterNo++;
+      const rawTitle = trimBlankEdges(ch.title ?? '');
+      if (options.includeChapterTitles && rawTitle) {
+        const title = /^第[0-9０-９零一二三四五六七八九十百千万两〇]+(?:章|回|节)/.test(rawTitle)
+          ? rawTitle : `第${chapterNo}章 ${rawTitle}`;
+        bodyBlocks.push(`${title}\n\n${content}`);
+      } else {
+        bodyBlocks.push(content);
+      }
+    }
+  }
+  if (bodyBlocks.some((b) => trimBlankEdges(b) !== '')) {
+    const showBodyHeading = options.includeBookHeader || options.includeOutline || options.includeVolumeTitles || options.includeChapterTitles;
+    if (showBodyHeading) blocks.push('【正文】');
+    blocks.push(...bodyBlocks);
+  }
+  const finalBlocks = blocks.map((b) => trimBlankEdges(b)).filter((b) => b !== '');
+  return `${finalBlocks.join('\n\n')}\n`;
+}
+
 export interface DiffLine { type: 'same' | 'add' | 'del'; text: string }
+export interface DiffChar { type: 'same' | 'add' | 'del'; text: string }
+export interface DiffHunk { id: number; type: 'same' | 'change'; ops: DiffLine[] }
 
 /** 行级 LCS diff，用于历史版本对比；两侧很大时降级为前缀/后缀摘要。 */
 export function diffLines(oldText: string, newText: string): DiffLine[] {
@@ -168,6 +229,73 @@ export function diffLines(oldText: string, newText: string): DiffLine[] {
   }
   for (let i = 0; i < suffix; i++) result.push({ type: 'same', text: a[a.length - suffix + i] });
   return result;
+}
+
+/** 逐字 LCS diff（用于历史版本对比的逐字视图）。text 很大时退化为整段替换。 */
+export function diffChars(oldText: string, newText: string): DiffChar[] {
+  const a = Array.from(normalizeNewlines(oldText));
+  const b = Array.from(normalizeNewlines(newText));
+  if (a.length * b.length > 250_000) {
+    const out: DiffChar[] = [];
+    if (a.length) out.push({ type: 'del', text: a.join('') });
+    if (b.length) out.push({ type: 'add', text: b.join('') });
+    return out;
+  }
+  const dp: Uint16Array[] = Array.from({ length: a.length + 1 }, () => new Uint16Array(b.length + 1));
+  for (let i = a.length - 1; i >= 0; i--) {
+    for (let j = b.length - 1; j >= 0; j--) {
+      dp[i][j] = a[i] === b[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
+    }
+  }
+  const raw: DiffChar[] = [];
+  let i = 0, j = 0;
+  while (i < a.length && j < b.length) {
+    if (a[i] === b[j]) { raw.push({ type: 'same', text: a[i] }); i++; j++; }
+    else if (dp[i + 1][j] >= dp[i][j + 1]) { raw.push({ type: 'del', text: a[i++] }); }
+    else { raw.push({ type: 'add', text: b[j++] }); }
+  }
+  while (i < a.length) raw.push({ type: 'del', text: a[i++] });
+  while (j < b.length) raw.push({ type: 'add', text: b[j++] });
+  const merged: DiffChar[] = [];
+  for (const x of raw) {
+    const last = merged[merged.length - 1];
+    if (last && last.type === x.type) last.text += x.text;
+    else merged.push({ ...x });
+  }
+  return merged;
+}
+
+/** 把行级 diff 按连续变更分组为可勾选的 hunk，供局部合并。 */
+export function buildLineHunks(oldText: string, newText: string): DiffHunk[] {
+  const diff = diffLines(oldText, newText);
+  const hunks: DiffHunk[] = [];
+  let id = 0;
+  let cur: DiffHunk | null = null;
+  for (const d of diff) {
+    if (d.type === 'same') {
+      if (cur && cur.type === 'same') cur.ops.push(d);
+      else { cur = { id: id++, type: 'same', ops: [d] }; hunks.push(cur); }
+    } else {
+      if (cur && cur.type === 'change') cur.ops.push(d);
+      else { cur = { id: id++, type: 'change', ops: [d] }; hunks.push(cur); }
+    }
+  }
+  return hunks;
+}
+
+/** 从 oldText 出发，accepted 中的变更 hunk 采用 newText 的行，其余保留旧行。 */
+export function applySelectedHunks(oldText: string, hunks: DiffHunk[], accepted: Set<number>): string {
+  const out: string[] = [];
+  for (const h of hunks) {
+    if (h.type === 'same') {
+      for (const op of h.ops) out.push(op.text);
+    } else if (accepted.has(h.id)) {
+      for (const op of h.ops) if (op.type === 'add') out.push(op.text);
+    } else {
+      for (const op of h.ops) if (op.type === 'del') out.push(op.text);
+    }
+  }
+  return out.join('\n');
 }
 
 export function formatDateTime(iso?: string | null): string {

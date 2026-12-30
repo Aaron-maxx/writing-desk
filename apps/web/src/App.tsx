@@ -11,8 +11,13 @@ import {
 import type { AppSettings } from './types';
 import {
   syncNow, resolveConflictRemote, fetchServerExport, fetchBackupExport, uploadBackupImport,
-  getDeviceInfo, setDeviceName, type SyncResult,
+  getDeviceInfo, setDeviceName, pushDailyStats, fetchRemoteBackupStatus, uploadRemoteBackup, drillRemoteBackup,
+  type SyncResult,
 } from './sync';
+import {
+  StatsModal, SearchReplaceModal, TxtImportModal, ChapterMetaModal, CharacterModal, HistoryModalP1,
+  type ChapterMeta, type CharacterCard,
+} from './P1Modals';
 
 type View = 'shelf' | 'book' | 'editor' | 'settings' | 'export' | 'trash';
 
@@ -196,6 +201,16 @@ export default function App() {
   const [conflictOpen, setConflictOpen] = useState(false);
   const [newBookOpen, setNewBookOpen] = useState(false);
   const [newBookForm, setNewBookForm] = useState({ title: '', author: '', intro: '' });
+  const [rawSettings, setRawSettings] = useState<SettingRow[]>([]);
+  const [statsOpen, setStatsOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [txtImportOpen, setTxtImportOpen] = useState(false);
+  const [metaChapter, setMetaChapter] = useState<Chapter | null>(null);
+  const [charModal, setCharModal] = useState<CharacterCard | null>(null);
+  const [remoteStatus, setRemoteStatus] = useState<{ configured: boolean; dir: string; host: string | null } | null>(null);
+  const [remoteBusy, setRemoteBusy] = useState('');
+  const [remoteMsg, setRemoteMsg] = useState('');
+  const [isWide, setIsWide] = useState(typeof window !== 'undefined' && window.innerWidth >= 1100);
   const [toast, setToast] = useState('');
   const toastTimer = useRef<number | null>(null);
   const [syncBusy, setSyncBusy] = useState(false);
@@ -216,6 +231,7 @@ export default function App() {
   const dailyRef = useRef<DailyState>(daily);
   const flushSaveRef = useRef<(() => Promise<void>) | null>(null);
   const editorDirtyRef = useRef(false);
+  const statsPushTimer = useRef<number | null>(null);
 
   useEffect(() => { currentBookIdRef.current = currentBookId; }, [currentBookId]);
   useEffect(() => { currentChapterIdRef.current = currentChapterId; }, [currentChapterId]);
@@ -235,6 +251,7 @@ export default function App() {
     setVolumes(v.sort((x, y) => x.sortOrder - y.sortOrder || x.createdAt.localeCompare(y.createdAt)));
     setChapters(c.sort((x, y) => x.sortOrder - y.sortOrder || x.createdAt.localeCompare(y.createdAt)));
     setSettings(settingsFromRows(sRows));
+    setRawSettings(sRows);
     setConflicts(conf.sort((x, y) => y.createdAt.localeCompare(x.createdAt)));
   }, []);
 
@@ -428,6 +445,36 @@ export default function App() {
     document.documentElement.dataset.theme = settings['editor.theme'];
   }, [settings]);
 
+  // P1-04：全局保存快捷键（其余编辑快捷键由 Editor 的 CodeMirror keymap 处理）
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const binding = settings['shortcut.keymap'].save || 'Ctrl+S';
+      const parts = binding.split('+').map((s) => s.trim().toLowerCase()).filter(Boolean);
+      const key = parts[parts.length - 1];
+      if (!key) return;
+      const needCtrl = parts.includes('ctrl') || parts.includes('meta') || parts.includes('cmd') || parts.includes('command');
+      const needShift = parts.includes('shift');
+      const needAlt = parts.includes('alt') || parts.includes('option');
+      const ctrl = e.ctrlKey || e.metaKey;
+      if (e.key.toLowerCase() === key && ctrl === needCtrl && e.shiftKey === needShift && e.altKey === needAlt) {
+        e.preventDefault();
+        e.stopPropagation();
+        void flushSave(savingChapterIdRef.current);
+      }
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [settings['shortcut.keymap'].save, flushSave]);
+
+  // P1-07：宽屏 / 平板 / 折叠屏展开态（>=1100px）启用编辑分栏
+  useEffect(() => {
+    const mq = window.matchMedia('(min-width: 1100px)');
+    const onChange = () => setIsWide(mq.matches);
+    onChange();
+    mq.addEventListener?.('change', onChange);
+    return () => mq.removeEventListener?.('change', onChange);
+  }, []);
+
   // 页面隐藏/离开时强制落盘当前编辑
   useEffect(() => {
     const flush = () => { if (savingChapterIdRef.current) void flushSave(savingChapterIdRef.current); };
@@ -449,6 +496,32 @@ export default function App() {
   const bookBodyWords = useMemo(() => chapters.filter((c) => c.bookId === currentBookId && c.kind === 'body' && !c.deletedAt).reduce((s, c) => s + c.wordCount, 0), [chapters, currentBookId]);
   const bookOutlineWords = useMemo(() => chapters.filter((c) => c.bookId === currentBookId && c.kind === 'outline' && !c.deletedAt).reduce((s, c) => s + c.wordCount, 0), [chapters, currentBookId]);
   const writingSpeed = daily.activeMs > 0 ? Math.round(daily.added / (daily.activeMs / 60000)) : 0;
+  const characters: CharacterCard[] = useMemo(() => {
+    const raw = currentBookId ? rawSettings.find((r) => r.key === `book.characters.${currentBookId}`)?.valueJson : '';
+    if (!raw) return [];
+    try {
+      const parsed = JSON.parse(raw);
+      if (!Array.isArray(parsed)) return [];
+      return parsed.filter((c) => c && typeof c === 'object').map((c) => ({
+        id: String(c.id || newId()), name: String(c.name || ''), identity: String(c.identity || ''),
+        relations: String(c.relations || ''), note: String(c.note || ''),
+      })).filter((c) => c.name);
+    } catch { return []; }
+  }, [rawSettings, currentBookId]);
+  const chapterMetaMap = useMemo(() => {
+    const map = new Map<string, ChapterMeta>();
+    for (const r of rawSettings) {
+      if (!r.key.startsWith('chapter.meta.')) continue;
+      try {
+        const v = JSON.parse(r.valueJson);
+        map.set(r.key.slice('chapter.meta.'.length), {
+          note: String(v?.note || ''),
+          tags: Array.isArray(v?.tags) ? v.tags.map(String).filter(Boolean) : [],
+        });
+      } catch { /* ignore malformed meta */ }
+    }
+    return map;
+  }, [rawSettings]);
 
   // Editor 字数回调：今日新增只累计正向增量，有效写作时长按输入间隔 ≤60s 累积
   const onEditorWordCount = useCallback((wc: number) => {
@@ -462,6 +535,13 @@ export default function App() {
     lastWcRef.current = wc;
     const next: DailyState = { date, added: base.added + delta, activeMs, lastInputAt: now };
     if (delta > 0 || activeMs !== base.activeMs) persistDaily(next);
+    if (delta > 0 && (typeof navigator === 'undefined' || navigator.onLine)) {
+      if (statsPushTimer.current) window.clearTimeout(statsPushTimer.current);
+      statsPushTimer.current = window.setTimeout(() => {
+        const dev = getDeviceInfo();
+        void pushDailyStats({ deviceId: dev.deviceId, deviceName: dev.deviceName, date, words: next.added }).catch(() => { /* 离线/失败不打断写作 */ });
+      }, 2500);
+    }
     setTypingWords(wc);
   }, [persistDaily]);
 
@@ -827,6 +907,25 @@ export default function App() {
     }
   };
 
+  const updateRawSetting = async (key: string, value: unknown) => {
+    try {
+      await setSettingValue(key, value);
+      await refreshLocal();
+      scheduleSyncSoon();
+    } catch (err) {
+      notify(`设置保存失败：${err instanceof Error ? err.message : String(err)}`);
+    }
+  };
+
+  const moveShortcut = (kind: 'names' | 'punctuation', index: number, dir: -1 | 1) => {
+    const key = kind === 'names' ? 'shortcut.names' : 'shortcut.punctuation';
+    const arr = [...settings[key]];
+    const j = index + dir;
+    if (j < 0 || j >= arr.length) return;
+    [arr[index], arr[j]] = [arr[j], arr[index]];
+    void updateSetting(key, arr);
+  };
+
   const handleBeforeFormat = async (currentText: string) => {
     if (!currentChapter) return;
     const ch = await db.chapters.get(currentChapter.id);
@@ -868,6 +967,85 @@ export default function App() {
     setEditorRefreshKey((k) => k + 1);
     scheduleSyncSoon();
     notify('已恢复到所选版本（恢复前正文已自动保存）');
+  };
+
+  // P1-10：将历史版本局部合并结果应用到当前章节（合并前先保存当前正文快照）
+  const handleMergeText = async (mergedText: string) => {
+    if (!currentChapter) return;
+    const ch = await db.chapters.get(currentChapter.id);
+    if (!ch) return;
+    await flushSave(ch.id);
+    const current = await db.chapters.get(ch.id);
+    if (!current) return;
+    await createSnapshotRow(current, 'beforeRestore', current.content, '局部合并前自动快照', current.revision);
+    const now = nowIso();
+    const updated: Chapter = { ...current, content: mergedText, wordCount: countWords(mergedText), updatedAt: now, dirty: 1 };
+    await db.chapters.put(updated);
+    await queueMutation('chapter', updated.id, 'upsert', {
+      bookId: updated.bookId, volumeId: updated.volumeId, title: updated.title,
+      content: updated.content, kind: updated.kind, sortOrder: updated.sortOrder,
+    }, current.baseRevision ?? current.revision ?? 0);
+    latestTextRef.current = updated.content;
+    lastWcRef.current = updated.wordCount;
+    editorDirtyRef.current = false;
+    setTypingWords(updated.wordCount);
+    setHistoryOpen(false);
+    await refreshLocal();
+    setEditorRefreshKey((k) => k + 1);
+    scheduleSyncSoon();
+    notify('已局部合并到当前章节（合并前正文已自动保存快照）');
+  };
+
+  const saveCharacter = async (card: CharacterCard) => {
+    if (!currentBookId) return;
+    const exists = characters.some((c) => c.id === card.id);
+    const next = exists ? characters.map((c) => (c.id === card.id ? card : c)) : [...characters, { ...card, id: card.id || newId() }];
+    await updateRawSetting(`book.characters.${currentBookId}`, next);
+    setCharModal(null);
+    notify('角色卡已保存并同步');
+  };
+
+  const removeCharacter = async (id: string) => {
+    if (!currentBookId) return;
+    if (!window.confirm('删除这张角色卡？')) return;
+    await updateRawSetting(`book.characters.${currentBookId}`, characters.filter((c) => c.id !== id));
+    notify('角色卡已删除');
+  };
+
+  const saveChapterMeta = async (ch: Chapter, meta: ChapterMeta) => {
+    await updateRawSetting(`chapter.meta.${ch.id}`, meta);
+    setMetaChapter(null);
+    notify('章节备注/标签已保存并同步');
+  };
+
+  const onTxtImported = async (bookId: string) => {
+    setTxtImportOpen(false);
+    await runSync(true);
+    await refreshLocal();
+    await openBook(bookId);
+    notify('TXT 已导入并拆章');
+  };
+
+  const runRemoteAction = async (kind: 'upload' | 'drill') => {
+    setRemoteBusy(kind);
+    setRemoteMsg('');
+    try {
+      if (kind === 'upload') {
+        const r = await uploadRemoteBackup();
+        const msg = `已上传异地备份：${r?.upload?.filename || ''}（${Number(r?.upload?.bytes || 0).toLocaleString('zh-CN')} 字节）`;
+        setRemoteMsg(msg);
+        notify('异地备份已上传');
+      } else {
+        const r = await drillRemoteBackup();
+        const msg = `恢复演练通过：${r?.remoteFile || ''}，integrity=${r?.integrity || ''}，表 ${Array.isArray(r?.tables) ? r.tables.length : 0} 个`;
+        setRemoteMsg(msg);
+        notify('异地备份恢复演练通过');
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setRemoteMsg(`失败：${msg}`);
+      notify(`异地备份操作失败：${msg}`);
+    } finally { setRemoteBusy(''); }
   };
 
   const handleResolve = async (conflict: Conflict, resolution: 'keep_both' | 'use_copy' | 'keep_server') => {
@@ -919,11 +1097,19 @@ export default function App() {
   };
 
   // ---------- 导出/备份 ----------
-  const [exportFormat, setExportFormat] = useState<'txt' | 'docx' | 'pdf'>('txt');
+  const [exportFormat, setExportFormat] = useState<'txt' | 'md' | 'epub' | 'docx' | 'pdf'>('txt');
   const [exportBusy, setExportBusy] = useState(false);
   const [importBusy, setImportBusy] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const exportOptions = settings['export.options'];
+
+  useEffect(() => {
+    if (view !== 'export') return;
+    let active = true;
+    fetchRemoteBackupStatus().then((r) => { if (active) setRemoteStatus(r); })
+      .catch(() => { if (active) setRemoteStatus({ configured: false, dir: '', host: null }); });
+    return () => { active = false; };
+  }, [view]);
 
   const setExportOption = (key: keyof typeof exportOptions, value: boolean) => {
     void updateSetting('export.options', { ...exportOptions, [key]: value });
@@ -936,7 +1122,7 @@ export default function App() {
     const freshBook = (await db.books.get(book.id)) || book;
     const volList = await db.volumes.where('bookId').equals(book.id).toArray();
     const chList = await db.chapters.where('bookId').equals(book.id).toArray();
-    const opts = normalizeExportOptions(exportOptions);
+    const opts = normalizeExportOptions({ ...exportOptions, template: settings['export.template'] });
     setExportBusy(true);
     try {
       if (exportFormat === 'txt') {
@@ -945,7 +1131,7 @@ export default function App() {
         downloadBlob(blob, `${safeFilename(book.title)}_TXT_${stampNow()}.txt`);
         notify('已导出 TXT（本地离线生成，逐字节稳定）');
       } else {
-        if (!navigator.onLine) { notify('离线时只能导出 TXT；DOCX/PDF 需要联网由服务端生成'); return; }
+        if (!navigator.onLine) { notify('离线时只能导出 TXT；MD/EPUB/DOCX/PDF 需要联网由服务端生成'); return; }
         const syncRes = await runSync(false);
         if (syncRes && syncRes.ok === false && !syncRes.offline) { notify(`同步失败，无法导出 ${exportFormat.toUpperCase()}：${syncRes.error || ''}`); return; }
         const { blob, filename } = await fetchServerExport(book.id, exportFormat, { ...opts });
@@ -1014,6 +1200,8 @@ export default function App() {
         <div className="top-actions">
           {openConflicts.length > 0 && <button className="btn small warn-btn" onClick={() => setConflictOpen(true)}>⚠ 冲突 {openConflicts.length}</button>}
           <button className={`sync-pill ${!online ? 'offline' : syncError ? 'error' : syncBusy ? 'busy' : ''}`} onClick={() => { void runSync(true); }} title={syncError || '点击立即同步'}><i />{syncLabel}</button>
+          {currentBook && <button className="btn small" onClick={() => setSearchOpen(true)}>全书搜索</button>}
+          <button className="btn small" onClick={() => setStatsOpen(true)}>统计</button>
           <button className="btn small" onClick={() => { void flushSave(savingChapterIdRef.current); setView('settings'); }}>设置</button>
           <button className="btn small" onClick={() => { void flushSave(savingChapterIdRef.current); setView('export'); }}>导出/备份</button>
           {currentChapter && <button className="btn small" onClick={() => { void flushSave(currentChapter.id); setHistoryOpen(true); }}>历史</button>}
@@ -1068,7 +1256,10 @@ export default function App() {
             <div className="view-pad">
               <div className="page-head">
                 <div><h1>书架</h1><p className="muted">本地优先，打开即写；改动自动保存并同步到自己的服务器。数据只保存在你的设备和服务器。</p></div>
-                <button className="btn primary" onClick={() => setNewBookOpen(true)}>＋ 新建作品</button>
+                <div className="head-actions">
+                  <button className="btn" onClick={() => setTxtImportOpen(true)}>导入 TXT 拆章</button>
+                  <button className="btn primary" onClick={() => setNewBookOpen(true)}>＋ 新建作品</button>
+                </div>
               </div>
               {aliveBooks.length === 0 ? (
                 <div className="empty-card"><h2>开始写第一本书</h2><p>新建作品后添加卷、章节和大纲；支持离线写作、历史版本、同步冲突保留双份，导出 TXT（离线）与 DOCX/PDF（联网服务端生成）。</p><button className="btn primary" onClick={() => setNewBookOpen(true)}>＋ 新建作品</button></div>
@@ -1109,6 +1300,7 @@ export default function App() {
                 <div><h1>{currentBook.title}</h1><p className="muted">{currentBook.author || '未署名'} · 正文 {bookBodyWords.toLocaleString('zh-CN')} 字 · 大纲 {bookOutlineWords.toLocaleString('zh-CN')} 字 · {volumes.filter((v) => v.bookId === currentBook.id && !v.deletedAt).length} 卷</p></div>
                 <div className="head-actions">
                   <button className="btn primary" onClick={() => { void openLastChapter(); }}>继续写作</button>
+                  <button className="btn" onClick={() => setSearchOpen(true)}>全书搜索/替换</button>
                   <button className="btn" onClick={() => { void editBookInfo(currentBook); }}>编辑信息</button>
                   <button className="btn" onClick={() => { void addVolume(currentBook.id); }}>＋ 新建卷</button>
                   <button className="btn" onClick={() => { void addOutline(currentBook.id); }}>＋ 新建大纲</button>
@@ -1116,6 +1308,21 @@ export default function App() {
                 </div>
               </div>
               {currentBook.intro && <div className="book-intro"><b>简介：</b>{currentBook.intro}</div>}
+              <section className="card character-block">
+                <div className="card-head">
+                  <h3>角色卡</h3><small>姓名 / 身份 / 关系 / 备注，随书同步到其他设备</small><span className="grow" />
+                  <button className="btn small" onClick={() => setCharModal({ id: newId(), name: '', identity: '', relations: '', note: '' })}>＋ 新建角色</button>
+                </div>
+                <div className="card-body character-grid">
+                  {characters.length === 0 ? <p className="muted smalltext" style={{ margin: 0 }}>还没有角色卡。记录人物身份与关系，方便写作时随时查看。</p> : characters.map((c) => (
+                    <div key={c.id} className="character-card">
+                      <div className="character-top"><b>{c.name}</b>{c.identity && <span className="tag">{c.identity}</span>}<span className="grow" /><button className="btn small" onClick={() => setCharModal(c)}>编辑</button><button className="btn small danger" onClick={() => { void removeCharacter(c.id); }}>删除</button></div>
+                      {c.relations && <div className="character-rel">关系：{c.relations}</div>}
+                      {c.note && <div className="character-note">{c.note}</div>}
+                    </div>
+                  ))}
+                </div>
+              </section>
               {volumes.filter((v) => v.bookId === currentBook.id && !v.deletedAt).sort((a, b) => a.sortOrder - b.sortOrder).length === 0 && (
                 <div className="empty-card small"><p>还没有卷。先新建卷，再在卷里新建章节。</p><button className="btn primary" onClick={() => { void addVolume(currentBook.id); }}>＋ 新建卷</button></div>
               )}
@@ -1145,6 +1352,8 @@ export default function App() {
                             <div key={ch.id} className="chapter-row">
                               <span className="chapter-index">{i + 1}</span>
                               <button className="chapter-title-btn" onClick={() => { void openEditorFromLibrary(ch); }}><b>{ch.title || '未命名章节'}</b><small>{ch.wordCount.toLocaleString('zh-CN')} 字 · {formatDateTime(ch.updatedAt)}</small></button>
+                              {(() => { const meta = chapterMetaMap.get(ch.id); return meta && (meta.note || meta.tags.length > 0) ? <span className="chapter-meta-badges">{meta.tags.map((t) => <span key={t} className="tag">{t}</span>)}{meta.note && <span className="tag" title={meta.note}>备注</span>}</span> : null; })()}
+                              <button className="btn small" onClick={() => setMetaChapter(ch)}>备注/标签</button>
                               <select className="select small" value={ch.volumeId || ''} onChange={(e) => { void moveChapterToVolume(ch, e.target.value); }} title="移动到其他卷">
                                 {targets.map((v) => <option key={v.id} value={v.id}>{v.title}</option>)}
                               </select>
@@ -1168,6 +1377,8 @@ export default function App() {
                       <div key={ch.id} className="chapter-row">
                         <span className="chapter-index">纲</span>
                         <button className="chapter-title-btn" onClick={() => { void openEditorFromLibrary(ch); }}><b>{ch.title || '未命名大纲'}</b><small>{ch.wordCount.toLocaleString('zh-CN')} 字 · {formatDateTime(ch.updatedAt)}</small></button>
+                        {(() => { const meta = chapterMetaMap.get(ch.id); return meta && (meta.note || meta.tags.length > 0) ? <span className="chapter-meta-badges">{meta.tags.map((t) => <span key={t} className="tag">{t}</span>)}{meta.note && <span className="tag" title={meta.note}>备注</span>}</span> : null; })()}
+                        <button className="btn small" onClick={() => setMetaChapter(ch)}>备注/标签</button>
                         <button className="btn small" disabled={i === 0} onClick={() => { void moveChapter(ch, -1); }}>↑</button>
                         <button className="btn small" disabled={i === arr.length - 1} onClick={() => { void moveChapter(ch, 1); }}>↓</button>
                         <button className="btn small" onClick={() => { void renameChapter(ch); }}>重命名</button>
@@ -1181,7 +1392,7 @@ export default function App() {
           )}
 
           {view === 'editor' && currentChapter && (
-            <div className="editor-view">
+            <div className={`editor-view ${isWide ? 'wide' : ''}`}>
               <div className="editor-titlebar">
                 <button className="icon-btn" onClick={() => { void goBook(); }} aria-label="返回目录">←</button>
                 <input
@@ -1194,20 +1405,40 @@ export default function App() {
                 />
                 <span className="muted smalltext chapter-kind-tag">{currentChapter.kind === 'outline' ? '大纲（不计正文）' : '正文'}</span>
               </div>
-              <Editor
-                key={currentChapter.id}
-                chapter={currentChapter}
-                settings={settings}
-                refreshKey={editorRefreshKey}
-                bookWordCount={bookBodyWords}
-                outlineWordCount={bookOutlineWords}
-                todayAdded={daily.added}
-                writingSpeed={writingSpeed}
-                onChange={onEditorChange}
-                onBeforeFormat={handleBeforeFormat}
-                onManualSnapshot={handleManualSnapshot}
-                onWordCount={onEditorWordCount}
-              />
+              <div className="editor-body-split">
+                {isWide && (
+                  <aside className="editor-chapter-pane" aria-label="章节目录">
+                    <div className="editor-pane-head"><b>{currentBook?.title || '目录'}</b><button className="btn small" onClick={() => { void goBook(); }}>管理</button></div>
+                    {chapters.filter((c) => c.bookId === currentChapter.bookId && c.kind === 'outline' && !c.deletedAt).sort((a, b) => a.sortOrder - b.sortOrder).map((c) => (
+                      <button key={c.id} className={`editor-pane-item ${currentChapter.id === c.id ? 'on' : ''}`} onClick={() => { void openChapter(c.id); }}><span>大纲 · {c.title || '未命名'}</span><small>{c.wordCount}</small></button>
+                    ))}
+                    {volumes.filter((v) => v.bookId === currentChapter.bookId && !v.deletedAt).sort((a, b) => a.sortOrder - b.sortOrder).map((vol) => (
+                      <div key={vol.id} className="editor-pane-vol">
+                        <div className="editor-pane-vol-title">{vol.title}</div>
+                        {chapters.filter((c) => c.volumeId === vol.id && c.kind === 'body' && !c.deletedAt).sort((a, b) => a.sortOrder - b.sortOrder).map((c) => (
+                          <button key={c.id} className={`editor-pane-item ${currentChapter.id === c.id ? 'on' : ''}`} onClick={() => { void openChapter(c.id); }}><span>{c.title || '未命名章节'}</span><small>{c.wordCount}</small></button>
+                        ))}
+                      </div>
+                    ))}
+                  </aside>
+                )}
+                <div className="editor-main">
+                  <Editor
+                    key={currentChapter.id}
+                    chapter={currentChapter}
+                    settings={settings}
+                    refreshKey={editorRefreshKey}
+                    bookWordCount={bookBodyWords}
+                    outlineWordCount={bookOutlineWords}
+                    todayAdded={daily.added}
+                    writingSpeed={writingSpeed}
+                    onChange={onEditorChange}
+                    onBeforeFormat={handleBeforeFormat}
+                    onManualSnapshot={handleManualSnapshot}
+                    onWordCount={onEditorWordCount}
+                  />
+                </div>
+              </div>
             </div>
           )}
 
@@ -1255,7 +1486,7 @@ export default function App() {
                         <b>角色名 / 常用名</b>
                         <div className="chip-list">
                           {settings['shortcut.names'].length === 0 && <span className="muted smalltext">还没有角色名。</span>}
-                          {settings['shortcut.names'].map((name, i) => <span key={`${name}-${i}`} className="chip accent">{name}<button onClick={() => { const next = settings['shortcut.names'].filter((_, idx) => idx !== i); void updateSetting('shortcut.names', next); }} aria-label={`删除${name}`}>×</button></span>)}
+                          {settings['shortcut.names'].map((name, i) => <span key={`${name}-${i}`} className="chip accent">{name}<button onClick={() => moveShortcut('names', i, -1)} disabled={i === 0} aria-label={`${name}上移`}>↑</button><button onClick={() => moveShortcut('names', i, 1)} disabled={i === settings['shortcut.names'].length - 1} aria-label={`${name}下移`}>↓</button><button onClick={() => { const next = settings['shortcut.names'].filter((_, idx) => idx !== i); void updateSetting('shortcut.names', next); }} aria-label={`删除${name}`}>×</button></span>)}
                         </div>
                         <form className="inline-form" onSubmit={(e) => {
                           e.preventDefault();
@@ -1274,6 +1505,15 @@ export default function App() {
                         <b>标点栏</b>
                         <PunctuationEditor value={settings['shortcut.punctuation']} onSave={(arr) => { void updateSetting('shortcut.punctuation', arr.slice(0, 30)); }} />
                         <span className="muted smalltext">用空格分隔；最多 30 个，每个不超过 8 个字符。</span>
+                      </div>
+                    </div>
+                  </section>
+                  <section className="card">
+                    <div className="card-head"><h3>键盘快捷键与每日目标</h3><small>桌面端可配；保存 Ctrl+S 由全局处理</small></div>
+                    <div className="card-body">
+                      <KeymapEditor value={settings['shortcut.keymap']} onSave={(v) => { void updateSetting('shortcut.keymap', v); notify('快捷键已保存并同步'); }} />
+                      <div className="field"><div className="field-label"><b>每日目标（字）</b><small>用于「统计」面板的目标与热力图</small></div>
+                        <div className="range-row"><input className="input" type="number" min={1} max={100000} defaultValue={settings['stats.dailyGoal']} onBlur={(e) => { const n = Math.max(1, Math.min(100000, Math.trunc(Number(e.target.value) || 2000))); if (n !== settings['stats.dailyGoal']) void updateSetting('stats.dailyGoal', n); }} /><span>{settings['stats.dailyGoal']} 字/天</span></div>
                       </div>
                     </div>
                   </section>
@@ -1311,7 +1551,7 @@ export default function App() {
           {view === 'export' && (
             <div className="view-pad export-view">
               <div className="page-head">
-                <div><h1>导出与备份</h1><p className="muted">TXT 可在离线时本地生成；DOCX / PDF 与全量备份由自建服务生成，需联网。</p></div>
+                <div><h1>导出与备份</h1><p className="muted">TXT 可在离线时本地生成；MD / EPUB / DOCX / PDF 与全量备份由自建服务生成，需联网。</p></div>
                 <div className="sync-pill inline"><i />{syncLabel}</div>
               </div>
               {!currentBook && <div className="empty-card small"><p>请先在左侧书架打开一本作品再导出。</p></div>}
@@ -1320,11 +1560,17 @@ export default function App() {
                   <div className="card-head"><h3>导出作品</h3><small>{currentBook ? `${currentBook.title} · 正文 ${bookBodyWords.toLocaleString('zh-CN')} 字 · 大纲 ${bookOutlineWords.toLocaleString('zh-CN')} 字` : '未选择作品'}</small></div>
                   <div className="card-body">
                     <div className="format-seg">
-                      {(['txt', 'docx', 'pdf'] as const).map((f) => (
+                      {(['txt', 'md', 'epub', 'docx', 'pdf'] as const).map((f) => (
                         <button key={f} className={exportFormat === f ? 'on' : ''} onClick={() => setExportFormat(f)}>
-                          <b>{f.toUpperCase()}</b><small>{f === 'txt' ? '离线可用 · 逐字节稳定' : f === 'docx' ? 'WPS / Word 可开' : 'A4 · 内嵌 Noto 中文字体'}</small>
+                          <b>{f.toUpperCase()}</b><small>{f === 'txt' ? '离线可用 · 逐字节稳定' : f === 'md' ? 'Markdown · 标题层级' : f === 'epub' ? 'EPUB 3 · 阅读器可开' : f === 'docx' ? 'WPS / Word 可开' : 'A4 · 内嵌 Noto 中文字体'}</small>
                         </button>
                       ))}
+                    </div>
+                    <div className="field" style={{ marginTop: 10 }}><div className="field-label"><b>导出模板</b><small>供不同平台使用</small></div>
+                      <select className="select" value={settings['export.template']} onChange={(e) => { void updateSetting('export.template', e.target.value as 'default' | 'qimao'); }}>
+                        <option value="default">默认模板</option>
+                        <option value="qimao">七猫模板（书名/作者/简介标签、章节统一编号）</option>
+                      </select>
                     </div>
                     <div className="export-options">
                       <label className="check"><input type="checkbox" checked={exportOptions.includeBookHeader} onChange={(e) => setExportOption('includeBookHeader', e.target.checked)} />书名 / 作者 / 简介</label>
@@ -1333,7 +1579,7 @@ export default function App() {
                       <label className="check"><input type="checkbox" checked={exportOptions.includeChapterTitles} onChange={(e) => setExportOption('includeChapterTitles', e.target.checked)} />章节标题</label>
                     </div>
                     <div className="warn-note">
-                      {exportFormat === 'txt' ? 'TXT 由本机按 txt-v1 规则生成，离线也能用；与服务器同一算法、逐字节一致。' : `${exportFormat.toUpperCase()} 需要联网：导出前会先同步，再由服务端生成（保证跨端字节一致与中文字体可靠）。`}
+                      {exportFormat === 'txt' ? 'TXT 由本机按 txt-v1 规则生成，离线也能用；与服务器同一算法、逐字节一致（默认模板保持黄金哈希）。' : `${exportFormat.toUpperCase()} 需要联网：导出前会先同步，再由服务端生成（保证跨端字节一致与中文字体可靠）。`}
                     </div>
                     <button className="btn primary block" onClick={() => { void doExport(); }} disabled={!currentBook || exportBusy}>{exportBusy ? '导出中…' : `导出 ${exportFormat.toUpperCase()}`}</button>
                     <p className="muted smalltext" style={{ marginTop: 8 }}>文件名：{currentBook ? `${safeFilename(currentBook.title)}_${exportFormat.toUpperCase()}_${stampNow()}.${exportFormat}` : '—'}（时间取导出时）</p>
@@ -1349,6 +1595,17 @@ export default function App() {
                         <button className="btn small" disabled={importBusy} onClick={() => fileInputRef.current?.click()}>{importBusy ? '导入中…' : '选择 ZIP 导入'}</button></div>
                       <div className="backup-row"><div><b>服务端每日备份</b><div className="muted smalltext">每天 03:30 自动热备份，保留 14 天每日 + 6 个月每月一份。</div></div><span className="tag">独立服务端</span></div>
                       <p className="muted smalltext" style={{ marginTop: 10 }}>备份包含全部正文，请保存在只有你能访问的位置；导入会覆盖服务端现有数据，客户端会按新 epoch 全量重拉。</p>
+                    </div>
+                  </section>
+                  <section className="card">
+                    <div className="card-head"><h3>异地备份（WebDAV）</h3><small>{remoteStatus ? (remoteStatus.configured ? `已配置 · ${remoteStatus.host || ''}/${remoteStatus.dir}` : '未配置：服务端设置 WRITE_WEBDAV_URL') : '检测中…'}</small></div>
+                    <div className="card-body">
+                      <p className="muted smalltext">每日 03:30 备份后自动上传（如已配置 WebDAV）；也可手动上传当前备份到远端，或做恢复演练：下载远端最新备份并检查 SQLite 完整性与必需表。</p>
+                      <div className="row-gap">
+                        <button className="btn small primary" disabled={!remoteStatus?.configured || remoteBusy !== ''} onClick={() => { void runRemoteAction('upload'); }}>{remoteBusy === 'upload' ? '上传中…' : '上传当前备份'}</button>
+                        <button className="btn small" disabled={!remoteStatus?.configured || remoteBusy !== ''} onClick={() => { void runRemoteAction('drill'); }}>{remoteBusy === 'drill' ? '演练中…' : '恢复演练'}</button>
+                      </div>
+                      {remoteMsg && <div className="muted smalltext" style={{ marginTop: 8 }}>{remoteMsg}</div>}
                     </div>
                   </section>
                   <section className="card">
@@ -1376,7 +1633,7 @@ export default function App() {
       </div>
 
       {historyOpen && currentChapter && (
-        <HistoryModal chapter={currentChapter} currentContent={latestTextRef.current || currentChapter.content} onClose={() => setHistoryOpen(false)} onRestore={restoreSnapshot} />
+        <HistoryModalP1 chapter={currentChapter} currentContent={latestTextRef.current || currentChapter.content} onClose={() => setHistoryOpen(false)} onRestore={restoreSnapshot} onMerge={handleMergeText} />
       )}
 
       {conflictOpen && (
@@ -1400,6 +1657,40 @@ export default function App() {
         </div>
       )}
 
+      {statsOpen && (
+        <StatsModal
+          goal={settings['stats.dailyGoal']}
+          localToday={daily.added}
+          onClose={() => setStatsOpen(false)}
+          onSetGoal={(n) => { void updateSetting('stats.dailyGoal', n); notify('每日目标已保存'); }}
+        />
+      )}
+
+      {searchOpen && currentBook && (
+        <SearchReplaceModal
+          book={currentBook}
+          onClose={() => setSearchOpen(false)}
+          onDone={async () => { await runSync(true); await refreshLocal(); notify('跨章替换完成，已生成替换前快照'); }}
+        />
+      )}
+
+      {txtImportOpen && (
+        <TxtImportModal onClose={() => setTxtImportOpen(false)} onImported={onTxtImported} />
+      )}
+
+      {metaChapter && (
+        <ChapterMetaModal
+          chapterTitle={metaChapter.title || '未命名章节'}
+          initial={chapterMetaMap.get(metaChapter.id) || { note: '', tags: [] }}
+          onClose={() => setMetaChapter(null)}
+          onSave={(meta) => saveChapterMeta(metaChapter, meta)}
+        />
+      )}
+
+      {charModal && (
+        <CharacterModal initial={charModal} onClose={() => setCharModal(null)} onSave={saveCharacter} />
+      )}
+
       {toast && <div className="toast" role="status">{toast}</div>}
     </div>
   );
@@ -1408,17 +1699,64 @@ export default function App() {
 function PunctuationEditor({ value, onSave }: { value: string[]; onSave: (arr: string[]) => void }) {
   const [draft, setDraft] = useState(value.join(' '));
   useEffect(() => { setDraft(value.join(' ')); }, [value]);
+  const move = (i: number, dir: -1 | 1) => {
+    const j = i + dir;
+    if (j < 0 || j >= value.length) return;
+    const arr = [...value];
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+    onSave(arr);
+  };
   return (
-    <div className="inline-form">
-      <input className="input" value={draft} onChange={(e) => setDraft(e.target.value)} onBlur={() => {
-        const arr = draft.split(/\s+/).map((s) => s.slice(0, 8)).filter(Boolean).slice(0, 30);
-        if (JSON.stringify(arr) !== JSON.stringify(value)) onSave(arr.length ? arr : value);
-        else setDraft(value.join(' '));
-      }} placeholder="， 。 ！ ？ …" />
-      <button className="btn small" type="button" onClick={() => {
-        const arr = draft.split(/\s+/).map((s) => s.slice(0, 8)).filter(Boolean).slice(0, 30);
-        onSave(arr.length ? arr : value);
-      }}>保存标点</button>
+    <div className="punct-editor">
+      <div className="chip-list">
+        {value.map((p, i) => (
+          <span key={`${p}-${i}`} className="chip">{p}
+            <button type="button" onClick={() => move(i, -1)} disabled={i === 0} aria-label={`${p}上移`}>↑</button>
+            <button type="button" onClick={() => move(i, 1)} disabled={i === value.length - 1} aria-label={`${p}下移`}>↓</button>
+          </span>
+        ))}
+      </div>
+      <div className="inline-form">
+        <input className="input" value={draft} onChange={(e) => setDraft(e.target.value)} onBlur={() => {
+          const arr = draft.split(/\s+/).map((s) => s.slice(0, 8)).filter(Boolean).slice(0, 30);
+          if (JSON.stringify(arr) !== JSON.stringify(value)) onSave(arr.length ? arr : value);
+          else setDraft(value.join(' '));
+        }} placeholder="， 。 ！ ？ …" />
+        <button className="btn small" type="button" onClick={() => {
+          const arr = draft.split(/\s+/).map((s) => s.slice(0, 8)).filter(Boolean).slice(0, 30);
+          onSave(arr.length ? arr : value);
+        }}>保存标点</button>
+      </div>
+    </div>
+  );
+}
+
+function KeymapEditor({ value, onSave }: {
+  value: AppSettings['shortcut.keymap'];
+  onSave: (v: AppSettings['shortcut.keymap']) => void;
+}) {
+  const [draft, setDraft] = useState(value);
+  useEffect(() => { setDraft(value); }, [value]);
+  const fields: { key: keyof AppSettings['shortcut.keymap']; label: string; hint: string }[] = [
+    { key: 'save', label: '保存', hint: 'Ctrl+S' },
+    { key: 'find', label: '查找', hint: 'Ctrl+F' },
+    { key: 'format', label: '一键排版', hint: 'Ctrl+Shift+L' },
+    { key: 'undo', label: '撤销', hint: 'Ctrl+Z' },
+    { key: 'redo', label: '重做', hint: 'Ctrl+Y' },
+  ];
+  return (
+    <div className="keymap-editor">
+      <div className="keymap-grid">
+        {fields.map((f) => (
+          <label key={f.key} className="field-column"><b>{f.label}</b>
+            <input className="input" value={draft[f.key]} placeholder={f.hint} maxLength={40} onChange={(e) => setDraft((d) => ({ ...d, [f.key]: e.target.value }))} />
+          </label>
+        ))}
+      </div>
+      <div className="row-gap" style={{ marginTop: 8 }}>
+        <button className="btn small primary" type="button" onClick={() => onSave(draft)}>保存快捷键</button>
+        <span className="muted smalltext">格式示例：Ctrl+S、Ctrl+Shift+L、Alt+F；保存默认 Ctrl+S。</span>
+      </div>
     </div>
   );
 }

@@ -141,6 +141,7 @@ fun AppRoot(vm: AppViewModel) {
                         chapterId = screen.chapterId,
                         onBack = { pop() },
                         onOpenSettings = { push(Screen.Settings) },
+                        onOpenChapter = { push(Screen.Editor(it)) },
                     )
                     Screen.Settings -> SettingsScreen(
                         vm = vm,

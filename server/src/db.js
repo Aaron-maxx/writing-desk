@@ -123,6 +123,14 @@ export function migrate(db) {
       result_json TEXT NOT NULL,
       created_at TEXT NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS writing_stats (
+      device_id TEXT NOT NULL,
+      date TEXT NOT NULL,
+      words INTEGER NOT NULL DEFAULT 0,
+      updated_at TEXT NOT NULL,
+      PRIMARY KEY (device_id, date)
+    );
+    CREATE INDEX IF NOT EXISTS idx_writing_stats_date ON writing_stats(date);
     CREATE TABLE IF NOT EXISTS meta (
       key TEXT PRIMARY KEY,
       value TEXT NOT NULL

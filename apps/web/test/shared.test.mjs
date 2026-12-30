@@ -1,7 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
-import { countWords, formatText, buildTxtLocal, diffLines, normalizeExportOptions, settingsFromRows, DEFAULT_SETTINGS } from '../src/shared.ts';
+import {
+  countWords, formatText, buildTxtLocal, diffLines, diffChars, buildLineHunks,
+  applySelectedHunks, normalizeExportOptions, settingsFromRows, DEFAULT_SETTINGS,
+} from '../src/shared.ts';
 
 const sha = (s) => crypto.createHash('sha256').update(Buffer.from(s, 'utf8')).digest('hex');
 
@@ -49,4 +52,35 @@ test('设置行解析合并默认值', () => {
   const s = settingsFromRows([{ key: 'editor.theme', valueJson: '"night"' }]);
   assert.equal(s['editor.theme'], 'night');
   assert.equal(s['editor.fontSize'], DEFAULT_SETTINGS['editor.fontSize']);
+  assert.equal(s['stats.dailyGoal'], 2000);
+  assert.equal(s['shortcut.keymap'].find, 'Ctrl+F');
+  assert.equal(s['export.template'], 'default');
+});
+
+test('P1 逐字 diff：相同/删除/新增字符标记', () => {
+  const d = diffChars('abc', 'axc');
+  assert.deepEqual(d.map((x) => x.type), ['same', 'del', 'add', 'same']);
+  assert.deepEqual(d.map((x) => x.text), ['a', 'b', 'x', 'c']);
+  assert.equal(d.filter((x) => x.type === 'same').map((x) => x.text).join(''), 'ac');
+});
+
+test('P1 局部合并：按 hunk 勾选应用变更，未勾选保留基线', () => {
+  const oldText = 'a\nb\nc\nd';
+  const newText = 'a\nX\nc\nY';
+  const hunks = buildLineHunks(oldText, newText);
+  const changes = hunks.filter((h) => h.type === 'change');
+  assert.equal(changes.length, 2);
+  assert.equal(applySelectedHunks(oldText, hunks, new Set()), oldText);
+  assert.equal(applySelectedHunks(oldText, hunks, new Set(changes.map((h) => h.id))), newText);
+  assert.equal(applySelectedHunks(oldText, hunks, new Set([changes[0].id])), 'a\nX\nc\nd');
+});
+
+test('P1 七猫模板本地 TXT 输出（默认模板黄金哈希不变）', () => {
+  const { book, volumes, chapters } = fixture();
+  const qimao = buildTxtLocal(book, volumes, chapters, { template: 'qimao' });
+  assert.ok(qimao.includes('书名：雨夜归人'));
+  assert.ok(qimao.includes('作者：鱼鱼'));
+  assert.ok(qimao.includes('【正文】'));
+  assert.ok(qimao.includes('第一章 雨夜'));
+  assert.notEqual(sha(qimao), '1ef463df3971998c71c02c036704d47713ec52aae83a7030f5aad588c16fb259');
 });

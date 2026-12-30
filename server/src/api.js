@@ -5,7 +5,15 @@ import { getBooksList, getBookDetail, getBookExportData, getChapter, getSnapshot
 import { buildTxt, normalizeExportOptions } from './export/txt.js';
 import { buildDocx } from './export/docx.js';
 import { buildPdf } from './export/pdf.js';
-import { exportBackupZip, importBackupZip } from './backup.js';
+import { buildMarkdown } from './export/md.js';
+import { buildEpub } from './export/epub.js';
+import { exportBackupZip, importBackupZip, runDailyBackup } from './backup.js';
+import {
+  searchBook, replaceInBook, parseTxtChapters, importTxtAsBook, recordDailyStat, getDailyStats,
+} from './features.js';
+import {
+  webdavConfig, uploadBackupToWebdav, runWebdavRestoreDrill,
+} from './remote-backup.js';
 
 const HTTP_STATUS = {
   'bad-request': 400,
@@ -66,6 +74,56 @@ export function registerApi(fastify, { db, backupDir = process.env.WRITE_BACKUP_
     return { ok: true, snapshots: getSnapshots(db, req.params.chapterId, limit, withContent) };
   });
 
+  // P1-01：全书搜索 / 跨章替换（替换前每章创建快照）
+  fastify.get('/search', async (req, reply) => {
+    try {
+      const caseSensitive = ['1', 'true', 'yes'].includes(String(req.query?.caseSensitive || '').toLowerCase());
+      return searchBook(db, { bookId: req.query?.bookId, query: req.query?.q ?? req.query?.query, caseSensitive });
+    } catch (err) { return sendError(reply, err); }
+  });
+
+  fastify.post('/replace', async (req, reply) => {
+    try {
+      const { bookId, query, replacement = '', caseSensitive = false, deviceId = 'server' } = req.body || {};
+      return replaceInBook(db, { bookId, query, replacement, caseSensitive: Boolean(caseSensitive), deviceId });
+    } catch (err) { return sendError(reply, err); }
+  });
+
+  // P1-05：TXT 导入拆章（预览 + 确认导入）
+  fastify.post('/import/txt/preview', async (req, reply) => {
+    try {
+      const { text, title = '' } = req.body || {};
+      if (typeof text !== 'string' || !text.trim()) throw errorResponse('validation-failed', '缺少 TXT 文本');
+      if (text.length > 2_000_000) throw errorResponse('payload-too-large', 'TXT 文本过大（上限 200 万字符）');
+      const parsed = parseTxtChapters(text, { title: String(title || '') });
+      return {
+        ok: true, ...parsed,
+        counts: { volumes: parsed.volumes.length, chapters: parsed.chapters.length },
+      };
+    } catch (err) { return sendError(reply, err); }
+  });
+
+  fastify.post('/import/txt', async (req, reply) => {
+    try {
+      const { title, author = '', intro = '', text, volumeTitle = '', deviceId = 'txt-import' } = req.body || {};
+      return importTxtAsBook(db, { title, author, intro, text, volumeTitle, deviceId });
+    } catch (err) { return sendError(reply, err); }
+  });
+
+  // P1-03：每日字数统计（按设备累计，服务端跨设备聚合）
+  fastify.post('/stats/daily', async (req, reply) => {
+    try {
+      const { deviceId, deviceName = '', date, words } = req.body || {};
+      return recordDailyStat(db, { deviceId, deviceName, date, words });
+    } catch (err) { return sendError(reply, err); }
+  });
+
+  fastify.get('/stats/daily', async (req, reply) => {
+    try {
+      return getDailyStats(db, { days: req.query?.days });
+    } catch (err) { return sendError(reply, err); }
+  });
+
   fastify.get('/conflicts', async (req) => {
     const status = req.query?.status === 'all' ? 'all' : 'open';
     return { ok: true, conflicts: getConflicts(db, status) };
@@ -84,7 +142,7 @@ export function registerApi(fastify, { db, backupDir = process.env.WRITE_BACKUP_
     try {
       const { bookId, format = 'txt', options = {} } = req.body || {};
       if (!bookId) throw errorResponse('bad-request', '缺少 bookId');
-      if (!['txt', 'docx', 'pdf'].includes(format)) throw errorResponse('bad-request', 'format 只能是 txt/docx/pdf');
+      if (!['txt', 'docx', 'pdf', 'md', 'epub'].includes(format)) throw errorResponse('bad-request', 'format 只能是 txt/docx/pdf/md/epub');
       const data = getBookExportData(db, String(bookId));
       if (!data) throw errorResponse('not-found', '作品不存在或已删除');
       const opts = normalizeExportOptions(options);
@@ -99,10 +157,18 @@ export function registerApi(fastify, { db, backupDir = process.env.WRITE_BACKUP_
         buffer = await buildDocx(data, opts);
         mime = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
         ext = 'docx';
-      } else {
+      } else if (format === 'pdf') {
         buffer = await buildPdf(data, opts);
         mime = 'application/pdf';
         ext = 'pdf';
+      } else if (format === 'md') {
+        buffer = Buffer.from(buildMarkdown(data, opts), 'utf8');
+        mime = 'text/markdown; charset=utf-8';
+        ext = 'md';
+      } else {
+        buffer = buildEpub(data, opts);
+        mime = 'application/epub+zip';
+        ext = 'epub';
       }
       const stamp = formatLocalStamp(new Date());
       const filename = `${sanitizeFilename(data.book.title)}_${ext.toUpperCase()}_${stamp}.${ext}`;
@@ -139,6 +205,28 @@ export function registerApi(fastify, { db, backupDir = process.env.WRITE_BACKUP_
       if (err?.code === 'FST_REQ_FILE_TOO_LARGE' || err?.code === 'FST_FILES_LIMIT') return sendError(reply, errorResponse('payload-too-large', '备份 ZIP 超过 100MB'));
       return sendError(reply, err);
     }
+  });
+
+  // P1-09：WebDAV 异地备份与恢复演练
+  fastify.get('/backup/remote/status', async () => {
+    const cfg = webdavConfig();
+    let host = null;
+    if (cfg) { try { host = new URL(cfg.url).host; } catch { host = '(invalid-url)'; } }
+    return { ok: true, configured: Boolean(cfg), dir: cfg?.dir || '', host };
+  });
+
+  fastify.post('/backup/remote/upload', async (req, reply) => {
+    try {
+      const local = await runDailyBackup(db, backupDir);
+      const upload = await uploadBackupToWebdav(local.path);
+      return { ok: true, local, upload };
+    } catch (err) { return sendError(reply, err); }
+  });
+
+  fastify.post('/backup/remote/drill', async (req, reply) => {
+    try {
+      return await runWebdavRestoreDrill({ backupDir });
+    } catch (err) { return sendError(reply, err); }
   });
 
   fastify.get('/devices', async () => ({ ok: true, devices: getDevices(db) }));

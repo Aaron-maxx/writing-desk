@@ -432,6 +432,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         return repo.buildLocalTxt(bookId, _settings.value.exportOptions)
     }
 
+    suspend fun buildLocalDocx(bookId: String): ByteArray? {
+        return repo.buildLocalDocx(bookId, _settings.value.exportOptions)
+    }
+
     suspend fun fetchServerExport(bookId: String, format: String): DownloadResult {
         val opts: ExportOptions = _settings.value.exportOptions
         return withContext(Dispatchers.IO) { repo.fetchServerExport(bookId, format, opts) }

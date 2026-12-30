@@ -8,6 +8,7 @@ import site.yuyu.xiezuotai.domain.ExportOptions
 import site.yuyu.xiezuotai.domain.TxtBook
 import site.yuyu.xiezuotai.domain.TxtChapter
 import site.yuyu.xiezuotai.domain.TxtVolume
+import site.yuyu.xiezuotai.domain.buildDocxBytes
 import site.yuyu.xiezuotai.domain.buildTxtLocal
 import site.yuyu.xiezuotai.domain.countWords
 import site.yuyu.xiezuotai.domain.normalizeNewlines
@@ -672,6 +673,18 @@ class WritingRepository(context: Context) {
         return buildTxtLocal(
             TxtBook(b.id, b.title, b.author, b.intro), volumes, chapters, options,
         )
+    }
+
+    /** P1-08：离线生成 DOCX（不依赖网络）。 */
+    suspend fun buildLocalDocx(bookId: String, options: ExportOptions): ByteArray? {
+        val b = dao.book(bookId) ?: return null
+        val volumes = dao.allVolumesOnce().map {
+            TxtVolume(it.id, it.bookId, it.title, it.sortOrder, it.createdAt, it.deletedAt)
+        }
+        val chapters = dao.allChaptersOnce().map {
+            TxtChapter(it.id, it.bookId, it.volumeId, it.title, it.content, it.kind, it.sortOrder, it.createdAt, it.deletedAt)
+        }
+        return buildDocxBytes(TxtBook(b.id, b.title, b.author, b.intro), volumes, chapters, options)
     }
 
     suspend fun fetchServerExport(bookId: String, format: String, options: ExportOptions): DownloadResult {

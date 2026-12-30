@@ -73,6 +73,9 @@ export const DEFAULT_SETTINGS = {
   'shortcut.punctuation': DEFAULT_PUNCTUATION,
   'shortcut.names': [],
   'shortcut.visible': true,
+  'shortcut.keymap': { save: 'Ctrl+S', find: 'Ctrl+F', format: 'Ctrl+Shift+L', undo: 'Ctrl+Z', redo: 'Ctrl+Y' },
+  'stats.dailyGoal': 2000,
+  'export.template': 'default',
   'export.options': { includeOutline: true, includeBookHeader: true, includeVolumeTitles: true, includeChapterTitles: true },
 };
 

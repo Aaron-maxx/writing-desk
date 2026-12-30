@@ -32,6 +32,8 @@ export function exportBackupZip(db) {
     settings: db.prepare('SELECT * FROM settings ORDER BY key ASC').all().map(rowToSetting),
     conflicts: db.prepare('SELECT * FROM conflicts ORDER BY created_at ASC').all().map(rowToConflict),
     devices: db.prepare('SELECT * FROM devices ORDER BY created_at ASC').all().map(rowToDevice),
+    writingStats: db.prepare('SELECT device_id, date, words, updated_at FROM writing_stats ORDER BY device_id ASC, date ASC').all()
+      .map((r) => ({ deviceId: r.device_id, date: r.date, words: r.words, updatedAt: r.updated_at })),
   };
   const dataBuf = Buffer.from(JSON.stringify(data), 'utf8');
   const manifest = {
@@ -49,6 +51,7 @@ export function exportBackupZip(db) {
       settings: data.settings.length,
       conflicts: data.conflicts.length,
       devices: data.devices.length,
+      writingStats: data.writingStats.length,
     },
     dataSha256: crypto.createHash('sha256').update(dataBuf).digest('hex'),
   };
@@ -89,7 +92,8 @@ export function parseBackupZip(buffer) {
     if (!Array.isArray(data[key])) throw errorResponse('validation-failed', `data.json 缺少数组 ${key}`);
   }
   if (!Array.isArray(data.devices)) data.devices = [];
-  for (const key of ['books', 'volumes', 'chapters', 'snapshots', 'settings', 'conflicts', 'devices']) {
+  if (!Array.isArray(data.writingStats)) data.writingStats = [];
+  for (const key of ['books', 'volumes', 'chapters', 'snapshots', 'settings', 'conflicts', 'devices', 'writingStats']) {
     if (manifest.counts && manifest.counts[key] !== undefined && manifest.counts[key] !== data[key].length) {
       throw errorResponse('validation-failed', `manifest counts 与 data.json 的 ${key} 数量不一致`);
     }
@@ -141,6 +145,11 @@ function validateData(data) {
   for (const c of data.conflicts) {
     if (c.copyChapterId && !chapterIds.has(c.copyChapterId)) throw errorResponse('validation-failed', `冲突 ${c.id} 引用了不存在的副本`);
   }
+  for (const s of data.writingStats) {
+    if (!s || typeof s !== 'object' || typeof s.deviceId !== 'string' || !s.deviceId) throw errorResponse('validation-failed', 'writingStats 缺少 deviceId');
+    if (typeof s.date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(s.date)) throw errorResponse('validation-failed', 'writingStats.date 非法');
+    if (!Number.isFinite(Number(s.words)) || Number(s.words) < 0) throw errorResponse('validation-failed', 'writingStats.words 非法');
+  }
 }
 
 export async function importBackupZip(db, buffer, { backupDir } = {}) {
@@ -153,7 +162,7 @@ export async function importBackupZip(db, buffer, { backupDir } = {}) {
   const now = nowIso();
   const newEpoch = uuid();
   const tx = db.transaction(() => {
-    for (const table of ['snapshots', 'conflicts', 'chapters', 'volumes', 'books', 'settings', 'devices', 'change_log', 'sync_receipts']) {
+    for (const table of ['snapshots', 'conflicts', 'chapters', 'volumes', 'books', 'settings', 'devices', 'writing_stats', 'change_log', 'sync_receipts']) {
       db.prepare(`DELETE FROM ${table}`).run();
     }
     const insertBook = db.prepare(`INSERT INTO books(id, title, author, intro, sort_order, revision, created_at, updated_at, updated_by_device_id, deleted_at)
@@ -226,6 +235,10 @@ export async function importBackupZip(db, buffer, { backupDir } = {}) {
     for (const d of data.devices) {
       insertDevice.run({ id: d.id, name: d.name || '', platform: d.platform || 'web', lastSeenAt: d.lastSeenAt ?? null, createdAt: d.createdAt || now });
     }
+    const insertStat = db.prepare('INSERT OR REPLACE INTO writing_stats(device_id, date, words, updated_at) VALUES (?, ?, ?, ?)');
+    for (const s of data.writingStats) {
+      insertStat.run(String(s.deviceId), String(s.date), Math.max(0, Math.trunc(Number(s.words) || 0)), s.updatedAt || now);
+    }
     // 重建变更日志：所有导入实体按固定顺序作为 upsert，客户端可从 0 全量重拉
     const log = (type, id, revision, createdAt) => addChange(db, type, id, revision ?? null, 'upsert', 'backup-import', createdAt || now);
     for (const b of data.books) log('book', b.id, b.revision, b.updatedAt);
@@ -245,6 +258,7 @@ export async function importBackupZip(db, buffer, { backupDir } = {}) {
       books: data.books.length, volumes: data.volumes.length, chapters: data.chapters.length,
       snapshots: data.snapshots.length, settings: data.settings.length,
       conflicts: data.conflicts.length, devices: data.devices.length,
+      writingStats: data.writingStats.length,
     },
     epoch: newEpoch,
     nextSeq: maxSeq(db),
