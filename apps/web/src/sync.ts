@@ -94,12 +94,34 @@ function apiAuthHeaders(): Record<string, string> {
   return {};
 }
 
-export function apiFetch(path: string, init?: RequestInit): Promise<Response> {
+type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
+
+let tauriFetchPromise: Promise<FetchLike | null> | null = null;
+
+async function desktopFetch(): Promise<FetchLike | null> {
+  if (typeof window === 'undefined') return null;
+  const w = window as unknown as { __TAURI_INTERNALS__?: unknown; __TAURI__?: unknown };
+  if (!(w.__TAURI_INTERNALS__ || w.__TAURI__)) return null;
+  if (!tauriFetchPromise) {
+    tauriFetchPromise = import('@tauri-apps/plugin-http')
+      .then((mod) => ((mod.fetch as unknown) as FetchLike))
+      .catch(() => null);
+  }
+  return tauriFetchPromise;
+}
+
+export async function apiFetch(path: string, init?: RequestInit): Promise<Response> {
   const crossOrigin = Boolean(getApiBase() || desktopDefaultBase());
+  const headers = { ...apiAuthHeaders(), ...(init?.headers || {}) };
+  // 桌面客户端（Tauri）走原生 HTTP 插件：绕过 WebView 的跨源限制与 basic auth 预检
+  const nativeFetch = await desktopFetch();
+  if (nativeFetch) {
+    return nativeFetch(apiUrl(path), { ...init, headers });
+  }
   return fetch(apiUrl(path), {
     ...init,
     credentials: crossOrigin ? 'omit' : 'same-origin',
-    headers: { ...apiAuthHeaders(), ...(init?.headers || {}) },
+    headers,
   });
 }
 

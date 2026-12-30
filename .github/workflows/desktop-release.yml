@@ -9,7 +9,7 @@ on:
       releaseTag:
         description: 'Release tag（如 desktop-v0.1.0）'
         required: true
-        default: 'desktop-v0.1.1'
+        default: 'desktop-v0.1.2'
 
 permissions:
   contents: write

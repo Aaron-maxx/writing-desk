@@ -18,7 +18,8 @@
     "dexie": "^4.4.7",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
-    "workbox-window": "^7.4.1"
+    "workbox-window": "^7.4.1",
+    "@tauri-apps/plugin-http": "^2.5.0"
   },
   "devDependencies": {
     "@types/react": "^19.3.4",
