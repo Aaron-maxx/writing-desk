@@ -142,5 +142,50 @@ class ApiClient(
         }
     }
 
+    // ───────────── P1：搜索/替换、TXT 拆章、统计、异地备份 ─────────────
+
+    suspend fun searchBook(bookId: String, query: String, caseSensitive: Boolean): JSONObject =
+        callJson("GET", "search?bookId=${enc(bookId)}&q=${enc(query)}&caseSensitive=${if (caseSensitive) "1" else "0"}")
+
+    suspend fun replaceInBook(
+        bookId: String,
+        query: String,
+        replacement: String,
+        caseSensitive: Boolean,
+        deviceId: String,
+    ): JSONObject {
+        val body = JSONObject()
+            .put("bookId", bookId)
+            .put("query", query)
+            .put("replacement", replacement)
+            .put("caseSensitive", caseSensitive)
+            .put("deviceId", deviceId)
+        return callJson("POST", "replace", body)
+    }
+
+    suspend fun previewTxtImport(text: String, title: String): JSONObject {
+        val body = JSONObject().put("text", text).put("title", title)
+        return callJson("POST", "import/txt/preview", body)
+    }
+
+    suspend fun importTxtBook(payload: JSONObject): JSONObject = callJson("POST", "import/txt", payload)
+
+    suspend fun pushDailyStat(deviceId: String, deviceName: String, date: String, words: Int): JSONObject {
+        val body = JSONObject()
+            .put("deviceId", deviceId)
+            .put("deviceName", deviceName)
+            .put("date", date)
+            .put("words", words)
+        return callJson("POST", "stats/daily", body)
+    }
+
+    suspend fun fetchDailyStats(days: Int): JSONObject = callJson("GET", "stats/daily?days=$days")
+
+    suspend fun remoteBackupStatus(): JSONObject = callJson("GET", "backup/remote/status")
+
+    suspend fun remoteBackupUpload(): JSONObject = callJson("POST", "backup/remote/upload", JSONObject())
+
+    suspend fun remoteBackupDrill(): JSONObject = callJson("POST", "backup/remote/drill", JSONObject())
+
     private fun enc(s: String): String = java.net.URLEncoder.encode(s, "UTF-8")
 }

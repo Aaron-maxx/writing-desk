@@ -98,6 +98,16 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isAltPressed
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isMetaPressed
+import androidx.compose.ui.input.key.isShiftPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextRange
@@ -124,6 +134,7 @@ import site.yuyu.xiezuotai.domain.formatDateTime
 import site.yuyu.xiezuotai.domain.formatLongDateTime
 import site.yuyu.xiezuotai.domain.formatText
 import site.yuyu.xiezuotai.domain.normalizeNewlines
+import site.yuyu.xiezuotai.domain.parseShortcut
 import site.yuyu.xiezuotai.domain.snapshotReasonLabel
 import kotlin.math.roundToInt
 
@@ -138,6 +149,7 @@ interface EditorActions {
     suspend fun flushEditor() {}
     suspend fun manualSnapshot(chapterId: String, text: String, note: String): Boolean = true
     suspend fun restoreSnapshot(snapshotId: String, liveText: String): String? = null
+    suspend fun mergeText(chapterId: String, liveText: String, mergedText: String): String? = null
     suspend fun snapshotBeforeFormat(chapterId: String, text: String) {}
     suspend fun renameChapter(id: String, title: String) {}
     fun onSync() {}
@@ -183,6 +195,8 @@ fun EditorScreen(
                 vm.manualSnapshot(chapterId, text, note)
             override suspend fun restoreSnapshot(snapshotId: String, liveText: String): String? =
                 vm.restoreSnapshot(snapshotId, liveText)
+            override suspend fun mergeText(chapterId: String, liveText: String, mergedText: String): String? =
+                vm.mergeChapterText(chapterId, liveText, mergedText)
             override suspend fun snapshotBeforeFormat(chapterId: String, text: String) =
                 vm.snapshotBeforeFormat(chapterId, text)
             override suspend fun renameChapter(id: String, title: String) = vm.renameChapter(id, title)
@@ -405,6 +419,7 @@ fun EditorContent(
     var currentMatch by remember { mutableStateOf(0) }
     var historyOpen by remember { mutableStateOf(false) }
     var previewSnapshot by remember { mutableStateOf<SnapshotEntity?>(null) }
+    var compareSnapshot by remember { mutableStateOf<SnapshotEntity?>(null) }
     var manualOpen by remember { mutableStateOf(false) }
     var renameOpen by remember { mutableStateOf(false) }
     var formatPreview by remember { mutableStateOf<String?>(null) }
@@ -545,7 +560,8 @@ fun EditorContent(
     val canUndo = historyVersion >= 0 && history.canUndo()
     val canRedo = historyVersion >= 0 && history.canRedo()
 
-    val anySheetOpen = searchOpen || historyOpen || formatPreview != null || manualOpen || renameOpen || confirmReplaceAll || previewSnapshot != null
+    val anySheetOpen = searchOpen || historyOpen || formatPreview != null || manualOpen || renameOpen || confirmReplaceAll ||
+        previewSnapshot != null || compareSnapshot != null
     LaunchedEffect(anySheetOpen) {
         if (!anySheetOpen && restoreEditorFocus) {
             restoreEditorFocus = false
@@ -574,6 +590,37 @@ fun EditorContent(
             notify("已是规范格式，无需调整。")
         } else {
             formatPreview = formatted
+        }
+    }
+
+    // P1-04：外接/桌面键盘快捷键（与 Web 的 shortcut.keymap 同步）。触屏设备仍用底部工具栏与快捷栏。
+    fun handleHardwareKey(event: KeyEvent): Boolean {
+        if (event.type != KeyEventType.KeyDown) return false
+        if (!event.isCtrlPressed && !event.isMetaPressed) return false
+        val pressed = when (event.key) {
+            Key.S -> "S"
+            Key.F -> "F"
+            Key.L -> "L"
+            Key.Z -> "Z"
+            Key.Y -> "Y"
+            else -> return false
+        }
+        fun matches(combo: String): Boolean {
+            val p = parseShortcut(combo) ?: return false
+            return p.key == pressed && p.shift == event.isShiftPressed && p.alt == event.isAltPressed && (p.ctrl || p.meta)
+        }
+        val keymap = settings.keymap
+        return when {
+            matches(keymap.save) -> {
+                actions.flushEditorAsync()
+                notify("已保存到本机（外接键盘快捷键），联网后自动同步。")
+                true
+            }
+            matches(keymap.find) -> { openSearch(); true }
+            matches(keymap.format) -> { openFormatPreview(); true }
+            matches(keymap.undo) -> { undo(); true }
+            matches(keymap.redo) || (pressed == "Z" && event.isShiftPressed) -> { redo(); true }
+            else -> false
         }
     }
 
@@ -717,6 +764,7 @@ fun EditorContent(
                         modifier = modifier
                             .fillMaxSize()
                             .focusRequester(focusRequester)
+                            .onPreviewKeyEvent { event -> handleHardwareKey(event) }
                             .onFocusChanged { editorHasFocus = it.isFocused }
                             .padding(horizontal = 20.dp, vertical = 14.dp),
                         textStyle = editorTextStyle,
@@ -843,23 +891,53 @@ fun EditorContent(
                 )
             },
             confirmButton = {
-                TextButton(onClick = {
-                    scope.launch {
-                        val restored = actions.restoreSnapshot(snap.id, textFieldValue.text)
-                        if (restored != null) {
-                            history.clear()
-                            historyVersion++
-                            textFieldValue = TextFieldValue(restored, selection = TextRange(restored.length))
-                            previewSnapshot = null
-                            historyOpen = false
-                            notify("已恢复到所选版本；恢复前正文已自动保存为快照。")
-                        } else {
-                            notify("恢复失败：章节或快照不存在。")
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(onClick = {
+                        previewSnapshot = null
+                        compareSnapshot = snap
+                    }) { Text("对比/合并") }
+                    TextButton(onClick = {
+                        scope.launch {
+                            val restored = actions.restoreSnapshot(snap.id, textFieldValue.text)
+                            if (restored != null) {
+                                history.clear()
+                                historyVersion++
+                                textFieldValue = TextFieldValue(restored, selection = TextRange(restored.length))
+                                previewSnapshot = null
+                                historyOpen = false
+                                notify("已恢复到所选版本；恢复前正文已自动保存为快照。")
+                            } else {
+                                notify("恢复失败：章节或快照不存在。")
+                            }
                         }
-                    }
-                }) { Text("恢复此版本") }
+                    }) { Text("恢复此版本") }
+                }
             },
-            dismissButton = { TextButton(onClick = { previewSnapshot = null }) { Text("关闭") } },
+            dismissButton = { TextButton(onClick = { previewSnapshot = null }) { Text("取消") } },
+        )
+    }
+
+    compareSnapshot?.let { snap ->
+        val chapterSnaps = snapshots.filter { it.chapterId == chapterId && it.deletedAt == null }
+        VersionCompareDialog(
+            baseline = snap,
+            snapshots = chapterSnaps,
+            currentContent = textFieldValue.text,
+            onDismiss = { compareSnapshot = null },
+            onMerge = { merged ->
+                scope.launch {
+                    val applied = actions.mergeText(chapterId, textFieldValue.text, merged)
+                    if (applied != null) {
+                        history.clear()
+                        historyVersion++
+                        textFieldValue = TextFieldValue(applied, selection = TextRange(applied.length))
+                        compareSnapshot = null
+                        notify("已局部合并到当前章节；合并前正文已保存为快照。")
+                    } else {
+                        notify("合并失败：章节不存在。")
+                    }
+                }
+            },
         )
     }
 

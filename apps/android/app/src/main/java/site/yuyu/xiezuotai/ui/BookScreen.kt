@@ -39,6 +39,8 @@ import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SyncProblem
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
@@ -79,11 +81,16 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
+import org.json.JSONArray
+import org.json.JSONObject
 import site.yuyu.xiezuotai.AppViewModel
 import site.yuyu.xiezuotai.SyncUiState
 import site.yuyu.xiezuotai.data.BookEntity
 import site.yuyu.xiezuotai.data.ChapterEntity
 import site.yuyu.xiezuotai.data.VolumeEntity
+import site.yuyu.xiezuotai.data.parseAllChapterMeta
+import site.yuyu.xiezuotai.data.parseBookCharacters
+import site.yuyu.xiezuotai.domain.ChapterMeta
 
 private sealed interface BookDialog {
     data class RenameChapter(val chapter: ChapterEntity) : BookDialog
@@ -93,6 +100,7 @@ private sealed interface BookDialog {
     data class AddChapter(val volume: VolumeEntity) : BookDialog
     data class MoveChapter(val chapter: ChapterEntity) : BookDialog
     data class EditBook(val book: BookEntity) : BookDialog
+    data class EditChapterMeta(val chapter: ChapterEntity) : BookDialog
     data object AddVolume : BookDialog
     data object AddOutline : BookDialog
     data object Trash : BookDialog
@@ -119,6 +127,9 @@ data class BookCallbacks(
     val onMoveChapter: (ChapterEntity, Int) -> Unit = { _, _ -> },
     val onMoveChapterToVolume: (ChapterEntity) -> Unit = {},
     val onMoveVolume: (VolumeEntity, Int) -> Unit = { _, _ -> },
+    val onOpenSearch: () -> Unit = {},
+    val onOpenCharacters: () -> Unit = {},
+    val onEditChapterMeta: (ChapterEntity) -> Unit = {},
 )
 
 @Composable
@@ -130,6 +141,8 @@ fun BookScreen(
     onBack: () -> Unit,
     onOpenExport: () -> Unit,
     onOpenConflicts: () -> Unit,
+    onOpenSearch: () -> Unit = {},
+    onOpenCharacters: () -> Unit = {},
 ) {
     val books by vm.books.collectAsState()
     val volumes by vm.volumes.collectAsState()
@@ -138,6 +151,7 @@ fun BookScreen(
     val sync by vm.syncState.collectAsState()
     val pending by vm.pendingCount.collectAsState()
     val hasCreds by vm.hasCredentials.collectAsState()
+    val settingRows by vm.settingRows.collectAsState()
     val scope = rememberCoroutineScope()
     val book = books.firstOrNull { it.id == bookId && it.deletedAt == null }
     var dialog by remember { mutableStateOf<BookDialog?>(null) }
@@ -153,6 +167,8 @@ fun BookScreen(
         .sortedWith(compareBy({ it.sortOrder }, { it.createdAt }))
     val deletedVolumes = volumes.filter { it.bookId == bookId && it.deletedAt != null }
     val deletedChapters = chapters.filter { it.bookId == bookId && it.deletedAt != null }
+    val chapterMeta = remember(settingRows) { parseAllChapterMeta(settingRows) }
+    val characters = remember(settingRows, bookId) { parseBookCharacters(settingRows, bookId) }
 
     BookContent(
         book = book,
@@ -182,7 +198,12 @@ fun BookScreen(
             onMoveChapter = { ch, dir -> scope.launch { vm.moveChapter(ch.id, dir) } },
             onMoveChapterToVolume = { dialog = BookDialog.MoveChapter(it) },
             onMoveVolume = { v, dir -> scope.launch { vm.moveVolume(v.id, dir) } },
+            onOpenSearch = onOpenSearch,
+            onOpenCharacters = onOpenCharacters,
+            onEditChapterMeta = { dialog = BookDialog.EditChapterMeta(it) },
         ),
+        chapterMeta = chapterMeta,
+        characterCount = characters.size,
     )
 
     when (val d = dialog) {
@@ -197,6 +218,21 @@ fun BookScreen(
             onConfirm = { t, a, i ->
                 dialog = null
                 scope.launch { vm.updateBookInfo(d.book.id, t, a, i) }
+            },
+        )
+        is BookDialog.EditChapterMeta -> ChapterMetaDialog(
+            chapterTitle = d.chapter.title.ifBlank { "未命名" },
+            initial = chapterMeta[d.chapter.id] ?: ChapterMeta(),
+            onDismiss = { dialog = null },
+            onSave = { meta ->
+                dialog = null
+                scope.launch {
+                    vm.updateSetting(
+                        "chapter.meta.${d.chapter.id}",
+                        JSONObject().put("note", meta.note).put("tags", JSONArray(meta.tags)),
+                    )
+                    messenger.show("章节备注与标签已保存并同步。")
+                }
             },
         )
         BookDialog.AddVolume -> TextInputDialog(
@@ -366,6 +402,8 @@ fun BookContent(
     hasCredentials: Boolean,
     snackbarHostState: SnackbarHostState,
     callbacks: BookCallbacks,
+    chapterMeta: Map<String, ChapterMeta> = emptyMap(),
+    characterCount: Int = 0,
 ) {
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
     val outlines = chapters.filter { it.kind == "outline" }
@@ -453,6 +491,19 @@ fun BookContent(
                                         Text("回收站 $deletedCount")
                                     }
                                 }
+                                Spacer(Modifier.size(10.dp))
+                                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    OutlinedButton(onClick = callbacks.onOpenCharacters, modifier = Modifier.weight(1f)) {
+                                        Icon(Icons.Filled.Person, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(Modifier.size(8.dp))
+                                        Text("角色卡 $characterCount")
+                                    }
+                                    OutlinedButton(onClick = callbacks.onOpenSearch, modifier = Modifier.weight(1f)) {
+                                        Icon(Icons.Filled.Search, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(Modifier.size(8.dp))
+                                        Text("全书搜索")
+                                    }
+                                }
                             }
                         }
                     }
@@ -513,6 +564,8 @@ fun BookContent(
                                         onRename = { callbacks.onRenameChapter(ch) },
                                         onMove = null,
                                         onDelete = { callbacks.onDeleteChapter(ch) },
+                                        meta = chapterMeta[ch.id],
+                                        onEditMeta = { callbacks.onEditChapterMeta(ch) },
                                     )
                                 }
                             }
@@ -564,6 +617,8 @@ fun BookContent(
                                     onRename = { callbacks.onRenameChapter(ch) },
                                     onMove = { callbacks.onMoveChapterToVolume(ch) },
                                     onDelete = { callbacks.onDeleteChapter(ch) },
+                                    meta = chapterMeta[ch.id],
+                                    onEditMeta = { callbacks.onEditChapterMeta(ch) },
                                     modifier = Modifier.animateItem(),
                                 )
                             }
@@ -698,6 +753,8 @@ private fun ChapterRow(
     onRename: () -> Unit,
     onMove: (() -> Unit)?,
     onDelete: () -> Unit,
+    meta: ChapterMeta? = null,
+    onEditMeta: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     var menuOpen by remember { mutableStateOf(false) }
@@ -738,7 +795,23 @@ private fun ChapterRow(
                 )
             },
             supportingContent = {
-                Text("${ch.wordCount} 字", style = MaterialTheme.typography.labelMedium)
+                Column {
+                    Text("${ch.wordCount} 字", style = MaterialTheme.typography.labelMedium)
+                    if (meta != null && (meta.tags.isNotEmpty() || meta.note.isNotBlank())) {
+                        val m = meta
+                        Text(
+                            buildString {
+                                if (m.tags.isNotEmpty()) append("标签：").append(m.tags.joinToString(" #"))
+                                if (m.tags.isNotEmpty() && m.note.isNotBlank()) append(" · ")
+                                if (m.note.isNotBlank()) append("备注：").append(m.note.take(24)).append(if (m.note.length > 24) "…" else "")
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
             },
             trailingContent = {
                 Box {
@@ -768,6 +841,13 @@ private fun ChapterRow(
                                 text = { Text("换卷") },
                                 leadingIcon = { Icon(Icons.Filled.DriveFileRenameOutline, contentDescription = null) },
                                 onClick = { menuOpen = false; onMove() },
+                            )
+                        }
+                        if (onEditMeta != null) {
+                            DropdownMenuItem(
+                                text = { Text("备注/标签") },
+                                leadingIcon = { Icon(Icons.Filled.Edit, contentDescription = null) },
+                                onClick = { menuOpen = false; onEditMeta() },
                             )
                         }
                         DropdownMenuItem(
@@ -887,4 +967,42 @@ private fun TrashBookSheet(
             }
         }
     }
+}
+
+@Composable
+private fun ChapterMetaDialog(
+    chapterTitle: String,
+    initial: ChapterMeta,
+    onDismiss: () -> Unit,
+    onSave: (ChapterMeta) -> Unit,
+) {
+    var note by remember(chapterTitle) { mutableStateOf(initial.note) }
+    var tags by remember(chapterTitle) { mutableStateOf(initial.tags.joinToString(", ")) }
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("备注 / 标签 · $chapterTitle") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                androidx.compose.material3.OutlinedTextField(
+                    value = note,
+                    onValueChange = { note = it.take(2000) },
+                    label = { Text("章节备注（本章要点、伏笔、待改）") },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                androidx.compose.material3.OutlinedTextField(
+                    value = tags,
+                    onValueChange = { tags = it },
+                    label = { Text("标签（用逗号或空格分隔）") },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                val list = tags.split(Regex("[,，\\s]+")).map { it.trim() }.filter { it.isNotEmpty() }.take(30)
+                onSave(ChapterMeta(note = note.trim(), tags = list))
+            }) { Text("保存") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
+    )
 }

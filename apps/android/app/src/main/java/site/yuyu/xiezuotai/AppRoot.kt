@@ -24,10 +24,14 @@ import androidx.core.view.WindowCompat
 import kotlinx.coroutines.CancellationException
 import site.yuyu.xiezuotai.ui.BookScreen
 import site.yuyu.xiezuotai.ui.BookshelfScreen
+import site.yuyu.xiezuotai.ui.CharactersScreen
 import site.yuyu.xiezuotai.ui.ConflictsScreen
 import site.yuyu.xiezuotai.ui.EditorScreen
 import site.yuyu.xiezuotai.ui.ExportBackupScreen
+import site.yuyu.xiezuotai.ui.SearchReplaceScreen
 import site.yuyu.xiezuotai.ui.SettingsScreen
+import site.yuyu.xiezuotai.ui.StatsScreen
+import site.yuyu.xiezuotai.ui.TxtImportScreen
 import site.yuyu.xiezuotai.ui.WritingLoadingScreen
 import site.yuyu.xiezuotai.ui.WritingTheme
 import site.yuyu.xiezuotai.ui.rememberMessenger
@@ -40,6 +44,10 @@ sealed interface Screen {
     data object Settings : Screen
     data object Conflicts : Screen
     data class Export(val bookId: String) : Screen
+    data object Stats : Screen
+    data object TxtImport : Screen
+    data class Search(val bookId: String) : Screen
+    data class Characters(val bookId: String) : Screen
 }
 
 @Composable
@@ -125,6 +133,8 @@ fun AppRoot(vm: AppViewModel) {
                         onOpenBook = { push(Screen.Book(it)) },
                         onOpenSettings = { push(Screen.Settings) },
                         onOpenConflicts = { push(Screen.Conflicts) },
+                        onOpenStats = { push(Screen.Stats) },
+                        onOpenTxtImport = { push(Screen.TxtImport) },
                     )
                     is Screen.Book -> BookScreen(
                         vm = vm,
@@ -134,6 +144,8 @@ fun AppRoot(vm: AppViewModel) {
                         onBack = { pop() },
                         onOpenExport = { push(Screen.Export(screen.bookId)) },
                         onOpenConflicts = { push(Screen.Conflicts) },
+                        onOpenSearch = { push(Screen.Search(screen.bookId)) },
+                        onOpenCharacters = { push(Screen.Characters(screen.bookId)) },
                     )
                     is Screen.Editor -> EditorScreen(
                         vm = vm,
@@ -155,6 +167,33 @@ fun AppRoot(vm: AppViewModel) {
                         onOpenSettings = { push(Screen.Settings) },
                     )
                     is Screen.Export -> ExportBackupScreen(
+                        vm = vm,
+                        messenger = messenger,
+                        bookId = screen.bookId,
+                        onBack = { pop() },
+                    )
+                    Screen.Stats -> StatsScreen(
+                        vm = vm,
+                        messenger = messenger,
+                        onBack = { pop() },
+                    )
+                    Screen.TxtImport -> TxtImportScreen(
+                        vm = vm,
+                        messenger = messenger,
+                        onBack = { pop() },
+                        onImported = { bookId ->
+                            stack.removeAt(stack.lastIndex)
+                            push(Screen.Book(bookId))
+                        },
+                    )
+                    is Screen.Search -> SearchReplaceScreen(
+                        vm = vm,
+                        messenger = messenger,
+                        bookId = screen.bookId,
+                        onBack = { pop() },
+                        onOpenChapter = { push(Screen.Editor(it)) },
+                    )
+                    is Screen.Characters -> CharactersScreen(
                         vm = vm,
                         messenger = messenger,
                         bookId = screen.bookId,

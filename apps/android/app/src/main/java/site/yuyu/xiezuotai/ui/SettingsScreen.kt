@@ -14,8 +14,12 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.ArrowDownward
+import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Cloud
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.FileUpload
+import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.TextFields
@@ -54,6 +58,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -65,6 +70,8 @@ import site.yuyu.xiezuotai.BuildConfig
 import site.yuyu.xiezuotai.SyncUiState
 import site.yuyu.xiezuotai.data.AppSettings
 import site.yuyu.xiezuotai.domain.ExportOptions
+import site.yuyu.xiezuotai.domain.ShortcutKeymap
+import site.yuyu.xiezuotai.data.keymapToJson
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -77,6 +84,7 @@ data class SettingsCallbacks(
     val onUpdateSetting: (String, Any?) -> Unit = { _, _ -> },
     val onUpdateExportOptions: (ExportOptions) -> Unit = {},
     val onSaveShortcuts: (List<String>, List<String>) -> Unit = { _, _ -> },
+    val onSaveKeymap: (ShortcutKeymap) -> Unit = {},
     val onSaveCredentials: (String, String, String) -> Unit = { _, _, _ -> },
     val onClearCredentials: () -> Unit = {},
     val onSaveDeviceName: (String) -> Unit = {},
@@ -127,6 +135,12 @@ fun SettingsScreen(
                     messenger.show("快捷键栏已保存。")
                 }
             },
+            onSaveKeymap = { km ->
+                scope.launch {
+                    vm.updateSetting("shortcut.keymap", keymapToJson(km))
+                    messenger.show("快捷键配置已保存并同步。")
+                }
+            },
             onSaveCredentials = { url, user, pass ->
                 scope.launch {
                     try {
@@ -175,8 +189,11 @@ fun SettingsContent(
     var fontSize by remember { mutableStateOf(settings.fontSize.toFloat()) }
     var lineHeight by remember { mutableStateOf(settings.lineHeight) }
     var paragraphSpacing by remember { mutableStateOf(settings.paragraphSpacing) }
-    var punctText by remember { mutableStateOf(settings.punctuation.joinToString("\n")) }
-    var namesText by remember { mutableStateOf(settings.names.joinToString("\n")) }
+    var saveKey by remember(settings.keymap) { mutableStateOf(settings.keymap.save) }
+    var findKey by remember(settings.keymap) { mutableStateOf(settings.keymap.find) }
+    var formatKey by remember(settings.keymap) { mutableStateOf(settings.keymap.format) }
+    var undoKey by remember(settings.keymap) { mutableStateOf(settings.keymap.undo) }
+    var redoKey by remember(settings.keymap) { mutableStateOf(settings.keymap.redo) }
 
     Scaffold(
         topBar = {
@@ -361,38 +378,63 @@ fun SettingsContent(
                 item(key = "shortcuts") {
                     SettingsCard(title = "快捷键栏内容", icon = Icons.Filled.TextFields) {
                         Text(
-                            "常用标点（每行一个，最多 30 项）",
-                            style = MaterialTheme.typography.labelLarge,
-                        )
-                        Spacer(Modifier.size(8.dp))
-                        OutlinedTextField(
-                            value = punctText,
-                            onValueChange = { punctText = it },
-                            modifier = Modifier.fillMaxWidth(),
-                            maxLines = 6,
+                            "编辑页底部快捷栏的标点与角色名；可添加、删除、上移/下移调整顺序，修改后立即同步到所有设备。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                         Spacer(Modifier.size(12.dp))
-                        Text("角色名 / 常用名（每行一个，最多 100 项）", style = MaterialTheme.typography.labelLarge)
-                        Spacer(Modifier.size(8.dp))
-                        OutlinedTextField(
-                            value = namesText,
-                            onValueChange = { namesText = it },
-                            modifier = Modifier.fillMaxWidth(),
-                            maxLines = 6,
+                        ShortcutListEditor(
+                            title = "常用标点",
+                            items = settings.punctuation,
+                            maxItems = 30,
+                            maxLen = 8,
+                            placeholder = "添加标点（如：，）",
+                            onChange = { callbacks.onUpdateSetting("shortcut.punctuation", it) },
                         )
-                        Spacer(Modifier.size(14.dp))
-                        FilledTonalButton(
-                            onClick = {
-                                val punct = punctText.split('\n').map { it.trim() }.filter { it.isNotEmpty() }
-                                    .take(30).map { it.take(8) }
-                                val names = namesText.split('\n').map { it.trim() }.filter { it.isNotEmpty() }
-                                    .take(100).map { it.take(40) }
-                                callbacks.onSaveShortcuts(punct, names)
-                            },
-                        ) {
+                        Spacer(Modifier.size(12.dp))
+                        ShortcutListEditor(
+                            title = "角色名 / 常用名",
+                            items = settings.names,
+                            maxItems = 100,
+                            maxLen = 40,
+                            placeholder = "添加角色名",
+                            onChange = { callbacks.onUpdateSetting("shortcut.names", it) },
+                        )
+                    }
+                }
+
+                item(key = "keymap") {
+                    SettingsCard(title = "键盘快捷键（外接/桌面键盘）", icon = Icons.Filled.Keyboard) {
+                        Text(
+                            "仅在连接实体键盘时生效（Ctrl 或 Cmd）；手机触屏使用底部工具栏与快捷栏。与网页端 shortcut.keymap 同步。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(Modifier.size(10.dp))
+                        OutlinedTextField(value = saveKey, onValueChange = { saveKey = it }, label = { Text("保存") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                        Spacer(Modifier.size(8.dp))
+                        OutlinedTextField(value = findKey, onValueChange = { findKey = it }, label = { Text("查找") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                        Spacer(Modifier.size(8.dp))
+                        OutlinedTextField(value = formatKey, onValueChange = { formatKey = it }, label = { Text("一键排版") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                        Spacer(Modifier.size(8.dp))
+                        OutlinedTextField(value = undoKey, onValueChange = { undoKey = it }, label = { Text("撤销") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                        Spacer(Modifier.size(8.dp))
+                        OutlinedTextField(value = redoKey, onValueChange = { redoKey = it }, label = { Text("重做") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                        Spacer(Modifier.size(12.dp))
+                        FilledTonalButton(onClick = {
+                            callbacks.onSaveKeymap(
+                                ShortcutKeymap(
+                                    save = saveKey.trim().ifEmpty { "Ctrl+S" },
+                                    find = findKey.trim().ifEmpty { "Ctrl+F" },
+                                    format = formatKey.trim().ifEmpty { "Ctrl+Shift+L" },
+                                    undo = undoKey.trim().ifEmpty { "Ctrl+Z" },
+                                    redo = redoKey.trim().ifEmpty { "Ctrl+Y" },
+                                ),
+                            )
+                        }) {
                             Icon(Icons.Filled.Save, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.size(8.dp))
-                            Text("保存快捷键栏")
+                            Text("保存键盘快捷键")
                         }
                     }
                 }
@@ -401,6 +443,14 @@ fun SettingsContent(
                     SettingsCard(title = "导出默认选项", icon = Icons.Filled.FileUpload) {
                         val eo = settings.exportOptions
                         fun update(neo: ExportOptions) = callbacks.onUpdateExportOptions(neo)
+                        Text("导出模板（TXT / Markdown / EPUB 共用）", style = MaterialTheme.typography.labelLarge)
+                        Spacer(Modifier.size(8.dp))
+                        OptionSegment(
+                            options = listOf("默认" to "default", "七猫" to "qimao"),
+                            selected = settings.exportTemplate,
+                            onSelect = { callbacks.onUpdateSetting("export.template", it) },
+                        )
+                        Spacer(Modifier.size(12.dp))
                         OptionSwitchRow("包含大纲", eo.includeOutline) { update(eo.copy(includeOutline = it)) }
                         OptionSwitchRow("包含书名/作者/简介", eo.includeBookHeader) { update(eo.copy(includeBookHeader = it)) }
                         OptionSwitchRow("包含卷名", eo.includeVolumeTitles) { update(eo.copy(includeVolumeTitles = it)) }
@@ -534,5 +584,96 @@ private fun SliderField(
             steps = steps,
             onValueChangeFinished = onValueChangeFinished,
         )
+    }
+}
+
+/** P1-04：快捷栏条目编辑器（添加、删除、上移/下移），改动即时保存并同步。 */
+@Composable
+private fun ShortcutListEditor(
+    title: String,
+    items: List<String>,
+    maxItems: Int,
+    maxLen: Int,
+    placeholder: String,
+    onChange: (List<String>) -> Unit,
+) {
+    var local by remember(items) { mutableStateOf(items) }
+    var draft by remember { mutableStateOf("") }
+    Column {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(title, style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f))
+            Text("${local.size}/$maxItems", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        local.forEachIndexed { index, item ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    item,
+                    style = MaterialTheme.typography.bodyLarge,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                IconButton(
+                    onClick = {
+                        if (index > 0) {
+                            val next = local.toMutableList()
+                            val tmp = next[index]
+                            next[index] = next[index - 1]
+                            next[index - 1] = tmp
+                            local = next
+                            onChange(next)
+                        }
+                    },
+                    enabled = index > 0,
+                ) { Icon(Icons.Filled.ArrowUpward, contentDescription = "上移") }
+                IconButton(
+                    onClick = {
+                        if (index < local.lastIndex) {
+                            val next = local.toMutableList()
+                            val tmp = next[index]
+                            next[index] = next[index + 1]
+                            next[index + 1] = tmp
+                            local = next
+                            onChange(next)
+                        }
+                    },
+                    enabled = index < local.lastIndex,
+                ) { Icon(Icons.Filled.ArrowDownward, contentDescription = "下移") }
+                IconButton(
+                    onClick = {
+                        val next = local.filterIndexed { i, _ -> i != index }
+                        local = next
+                        onChange(next)
+                    },
+                ) {
+                    Icon(Icons.Filled.DeleteOutline, contentDescription = "删除", tint = MaterialTheme.colorScheme.error)
+                }
+            }
+        }
+        Spacer(Modifier.size(6.dp))
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(
+                value = draft,
+                onValueChange = { draft = it.take(maxLen) },
+                label = { Text(placeholder) },
+                singleLine = true,
+                modifier = Modifier.weight(1f),
+            )
+            FilledTonalButton(
+                onClick = {
+                    val v = draft.trim()
+                    if (v.isNotEmpty() && local.size < maxItems && v !in local) {
+                        val next = local + v
+                        local = next
+                        draft = ""
+                        onChange(next)
+                    }
+                },
+                enabled = draft.isNotBlank() && local.size < maxItems,
+            ) { Text("添加") }
+        }
     }
 }

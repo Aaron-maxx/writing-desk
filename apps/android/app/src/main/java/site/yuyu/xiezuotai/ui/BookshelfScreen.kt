@@ -25,10 +25,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoStories
+import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SyncProblem
+import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
@@ -78,6 +80,8 @@ fun BookshelfScreen(
     onOpenBook: (String) -> Unit,
     onOpenSettings: () -> Unit,
     onOpenConflicts: () -> Unit,
+    onOpenStats: () -> Unit = {},
+    onOpenTxtImport: () -> Unit = {},
 ) {
     val books by vm.books.collectAsState()
     val chapters by vm.chapters.collectAsState()
@@ -105,6 +109,8 @@ fun BookshelfScreen(
         onOpenBook = onOpenBook,
         onOpenSettings = { vm.flushEditorAsync(); onOpenSettings() },
         onOpenConflicts = onOpenConflicts,
+        onOpenStats = onOpenStats,
+        onOpenTxtImport = onOpenTxtImport,
         onSync = { vm.syncNow(manual = true) },
         onNewBook = { showNew = true },
         onEditBook = { editingBook = it },
@@ -187,6 +193,8 @@ fun BookshelfContent(
     onOpenBook: (String) -> Unit,
     onOpenSettings: () -> Unit,
     onOpenConflicts: () -> Unit,
+    onOpenStats: () -> Unit = {},
+    onOpenTxtImport: () -> Unit = {},
     onSync: () -> Unit,
     onNewBook: () -> Unit,
     onEditBook: (BookEntity) -> Unit,
@@ -205,6 +213,12 @@ fun BookshelfContent(
             LargeTopAppBar(
                 title = { Text("写作台", style = MaterialTheme.typography.headlineMedium) },
                 actions = {
+                    IconButton(onClick = onOpenStats) {
+                        Icon(Icons.Filled.BarChart, contentDescription = "写作统计")
+                    }
+                    IconButton(onClick = onOpenTxtImport) {
+                        Icon(Icons.Filled.UploadFile, contentDescription = "导入 TXT")
+                    }
                     IconButton(onClick = onOpenConflicts) {
                         BadgedBox(
                             badge = {

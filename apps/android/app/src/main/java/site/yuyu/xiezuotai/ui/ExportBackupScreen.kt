@@ -21,6 +21,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Article
+import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.FileUpload
@@ -30,6 +31,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -42,6 +44,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -60,6 +63,7 @@ import kotlinx.coroutines.withContext
 import site.yuyu.xiezuotai.AppViewModel
 import site.yuyu.xiezuotai.SyncUiState
 import site.yuyu.xiezuotai.data.BookEntity
+import site.yuyu.xiezuotai.domain.RemoteBackupStatus
 import site.yuyu.xiezuotai.domain.safeFilename
 import site.yuyu.xiezuotai.domain.stampNow
 import java.io.File
@@ -77,6 +81,14 @@ data class ExportCallbacks(
     val onShareDocx: () -> Unit = {},
     val onSavePdf: () -> Unit = {},
     val onSharePdf: () -> Unit = {},
+    val onSaveMd: () -> Unit = {},
+    val onShareMd: () -> Unit = {},
+    val onSaveEpub: () -> Unit = {},
+    val onShareEpub: () -> Unit = {},
+    val onSelectTemplate: (String) -> Unit = {},
+    val onRefreshRemote: () -> Unit = {},
+    val onUploadRemote: () -> Unit = {},
+    val onDrillRemote: () -> Unit = {},
     val onSaveBackup: () -> Unit = {},
     val onShareBackup: () -> Unit = {},
     val onImportBackup: () -> Unit = {},
@@ -94,10 +106,15 @@ fun ExportBackupScreen(
     val sync by vm.syncState.collectAsState()
     val pending by vm.pendingCount.collectAsState()
     val hasCreds by vm.hasCredentials.collectAsState()
+    val settings by vm.settings.collectAsState()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
     var pendingSave by remember { mutableStateOf<PendingSave?>(null) }
+    var remoteStatus by remember { mutableStateOf<RemoteBackupStatus?>(null) }
+    var remoteBusy by remember { mutableStateOf(false) }
+    var remoteMessage by remember { mutableStateOf<String?>(null) }
+    var remoteTick by remember { mutableStateOf(0) }
 
     if (book == null) {
         MissingExportScreen(onBack = onBack)
@@ -105,6 +122,20 @@ fun ExportBackupScreen(
     }
 
     fun notify(text: String) = messenger.show(text)
+
+    LaunchedEffect(hasCreds, remoteTick) {
+        if (!hasCreds) {
+            remoteStatus = null
+            remoteMessage = "未设置站点账号密码，无法读取异地备份状态"
+            return@LaunchedEffect
+        }
+        try {
+            remoteStatus = vm.remoteBackupStatus()
+        } catch (e: Exception) {
+            remoteStatus = null
+            remoteMessage = "读取异地备份状态失败：${e.message ?: "未知错误"}"
+        }
+    }
 
     val saveLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val payload = pendingSave
@@ -181,6 +212,8 @@ fun ExportBackupScreen(
                 val mime = when (format) {
                     "docx" -> "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
                     "pdf" -> "application/pdf"
+                    "md" -> "text/markdown"
+                    "epub" -> "application/epub+zip"
                     else -> "text/plain"
                 }
                 val filename = if (res.filename == "download.bin") "export.$format" else res.filename
@@ -257,10 +290,52 @@ fun ExportBackupScreen(
             onShareDocx = { exportServer("docx", false) },
             onSavePdf = { exportServer("pdf", true) },
             onSharePdf = { exportServer("pdf", false) },
+            onSaveMd = { exportServer("md", true) },
+            onShareMd = { exportServer("md", false) },
+            onSaveEpub = { exportServer("epub", true) },
+            onShareEpub = { exportServer("epub", false) },
+            onSelectTemplate = { t ->
+                scope.launch { vm.updateSetting("export.template", t) }
+            },
+            onRefreshRemote = { remoteMessage = null; remoteTick++ },
+            onUploadRemote = {
+                scope.launch {
+                    remoteBusy = true
+                    try {
+                        val msg = vm.remoteBackupUpload()
+                        remoteMessage = msg
+                        notify(msg)
+                    } catch (e: Exception) {
+                        remoteMessage = "异地备份上传失败：${e.message ?: "未知错误"}"
+                        notify(remoteMessage!!)
+                    } finally {
+                        remoteBusy = false
+                    }
+                }
+            },
+            onDrillRemote = {
+                scope.launch {
+                    remoteBusy = true
+                    try {
+                        val msg = vm.remoteBackupDrill()
+                        remoteMessage = msg
+                        notify(msg)
+                    } catch (e: Exception) {
+                        remoteMessage = "恢复演练失败：${e.message ?: "未知错误"}"
+                        notify(remoteMessage!!)
+                    } finally {
+                        remoteBusy = false
+                    }
+                }
+            },
             onSaveBackup = { exportBackup(false) },
             onShareBackup = { exportBackup(true) },
             onImportBackup = { openLauncher.launch(arrayOf("application/zip", "application/octet-stream", "*/*")) },
         ),
+        exportTemplate = settings.exportTemplate,
+        remoteStatus = remoteStatus,
+        remoteBusy = remoteBusy,
+        remoteMessage = remoteMessage,
     )
 }
 
@@ -302,6 +377,10 @@ fun ExportContent(
     hasCredentials: Boolean,
     snackbarHostState: SnackbarHostState,
     callbacks: ExportCallbacks,
+    exportTemplate: String = "default",
+    remoteStatus: RemoteBackupStatus? = null,
+    remoteBusy: Boolean = false,
+    remoteMessage: String? = null,
 ) {
     Scaffold(
         topBar = {
@@ -396,10 +475,23 @@ fun ExportContent(
                 item(key = "server") {
                     ExportSectionCard(
                         icon = Icons.Filled.PictureAsPdf,
-                        title = "DOCX / PDF（需联网，由服务端生成）",
-                        description = "服务端用同一套导出选项生成，保留原排版；下载后可保存到本机或用其他 App 打开。",
+                        title = "DOCX / PDF / Markdown / EPUB（需联网，由服务端生成）",
+                        description = "服务端用同一套导出选项与模板生成，保留原排版；下载后可保存到本机或用其他 App 打开。Markdown / EPUB 与网页端一致，七猫模板对章节统一编号。",
                     ) {
                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text("导出模板", style = MaterialTheme.typography.labelMedium, modifier = Modifier.weight(1f))
+                                FilterChip(
+                                    selected = exportTemplate == "default",
+                                    onClick = { callbacks.onSelectTemplate("default") },
+                                    label = { Text("默认") },
+                                )
+                                FilterChip(
+                                    selected = exportTemplate == "qimao",
+                                    onClick = { callbacks.onSelectTemplate("qimao") },
+                                    label = { Text("七猫") },
+                                )
+                            }
                             ExportButtonRow(
                                 title = "DOCX",
                                 icon = Icons.Filled.Article,
@@ -414,6 +506,70 @@ fun ExportContent(
                                 onShare = callbacks.onSharePdf,
                                 enabled = !busy,
                             )
+                            ExportButtonRow(
+                                title = "Markdown",
+                                icon = Icons.Filled.Description,
+                                onSave = callbacks.onSaveMd,
+                                onShare = callbacks.onShareMd,
+                                enabled = !busy,
+                            )
+                            ExportButtonRow(
+                                title = "EPUB",
+                                icon = Icons.Filled.Article,
+                                onSave = callbacks.onSaveEpub,
+                                onShare = callbacks.onShareEpub,
+                                enabled = !busy,
+                            )
+                        }
+                    }
+                }
+                item(key = "remote") {
+                    ExportSectionCard(
+                        icon = Icons.Filled.Cloud,
+                        title = "异地备份（WebDAV）",
+                        description = "只展示线上 WRITE_WEBDAV_* 的配置状态并手动触发上传/恢复演练；未配置时不可用，不会假装已开启。",
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            val status = remoteStatus
+                            if (status == null) {
+                                Text(
+                                    remoteMessage ?: "尚未读取异地备份状态（需要联网与站点账号）。",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (remoteMessage != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            } else if (!status.configured) {
+                                Text(
+                                    "未配置：线上尚未设置 WRITE_WEBDAV_URL，异地备份不可用。",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                remoteMessage?.let {
+                                    Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
+                                }
+                            } else {
+                                Text(
+                                    "已配置：${status.host ?: "(未知主机)"} · 目录 ${status.dir.ifBlank { "(默认)" }}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                                remoteMessage?.let {
+                                    Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                OutlinedButton(onClick = callbacks.onRefreshRemote, enabled = !remoteBusy && !busy) { Text("刷新状态") }
+                                Button(
+                                    onClick = callbacks.onUploadRemote,
+                                    enabled = status?.configured == true && !remoteBusy && !busy,
+                                ) { Text("立即上传备份") }
+                                OutlinedButton(
+                                    onClick = callbacks.onDrillRemote,
+                                    enabled = status?.configured == true && !remoteBusy && !busy,
+                                ) { Text("恢复演练") }
+                            }
+                            if (remoteBusy) {
+                                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                            }
                         }
                     }
                 }

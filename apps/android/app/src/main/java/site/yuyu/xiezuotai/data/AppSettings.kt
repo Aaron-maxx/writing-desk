@@ -4,6 +4,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.json.JSONTokener
 import site.yuyu.xiezuotai.domain.ExportOptions
+import site.yuyu.xiezuotai.domain.ShortcutKeymap
 
 val DEFAULT_PUNCTUATION = listOf("，", "。", "！", "？", "；", "：", "“", "”", "‘", "’", "（", "）", "——", "……", "《", "》")
 
@@ -20,6 +21,12 @@ data class AppSettings(
     val punctuation: List<String> = DEFAULT_PUNCTUATION,
     val names: List<String> = emptyList(),
     val shortcutVisible: Boolean = true,
+    // P1-04：桌面/外接键盘快捷键（与 Web 同步）
+    val keymap: ShortcutKeymap = ShortcutKeymap(),
+    // P1-03：每日目标（与 Web 同步）
+    val dailyGoal: Int = 2000,
+    // P1-06：导出模板 default / qimao（与 Web 的 export.template 同步）
+    val exportTemplate: String = "default",
     val exportOptions: ExportOptions = ExportOptions(),
 )
 
@@ -35,6 +42,9 @@ fun defaultSettingJson(key: String): String = when (key) {
     "shortcut.punctuation" -> JSONArray(DEFAULT_PUNCTUATION).toString()
     "shortcut.names" -> "[]"
     "shortcut.visible" -> "true"
+    "shortcut.keymap" -> keymapToJson(DEFAULT_KEYMAP).toString()
+    "stats.dailyGoal" -> "2000"
+    "export.template" -> JSONObject.quote("default")
     "export.options" -> JSONObject()
         .put("includeOutline", true)
         .put("includeBookHeader", true)
@@ -47,7 +57,8 @@ fun defaultSettingJson(key: String): String = when (key) {
 val DEFAULT_SETTING_KEYS = listOf(
     "editor.theme", "theme.dynamicColor", "editor.fontFamily", "editor.fontSize", "editor.lineHeight",
     "editor.paragraphSpacing", "editor.firstLineIndent", "editor.pageWidth",
-    "shortcut.punctuation", "shortcut.names", "shortcut.visible", "export.options",
+    "shortcut.punctuation", "shortcut.names", "shortcut.visible", "shortcut.keymap",
+    "stats.dailyGoal", "export.template", "export.options",
 )
 
 private fun jsonValue(valueJson: String): Any? = try {
@@ -82,6 +93,9 @@ fun parseSettings(rows: List<SettingEntity>): AppSettings {
             "shortcut.punctuation" -> s.copy(punctuation = readStringList(value, s.punctuation))
             "shortcut.names" -> s.copy(names = readStringList(value, s.names))
             "shortcut.visible" -> s.copy(shortcutVisible = value as? Boolean ?: s.shortcutVisible)
+            "shortcut.keymap" -> s.copy(keymap = parseKeymap(value as? JSONObject))
+            "stats.dailyGoal" -> s.copy(dailyGoal = ((value as? Number)?.toInt() ?: s.dailyGoal).coerceIn(1, 100_000))
+            "export.template" -> s.copy(exportTemplate = if (value == "qimao") "qimao" else "default")
             "export.options" -> {
                 val obj = value as? JSONObject
                 if (obj != null) {

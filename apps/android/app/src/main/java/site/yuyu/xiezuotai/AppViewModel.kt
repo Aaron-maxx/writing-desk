@@ -29,6 +29,12 @@ import site.yuyu.xiezuotai.data.VolumeEntity
 import site.yuyu.xiezuotai.data.WritingRepository
 import site.yuyu.xiezuotai.data.parseSettings
 import site.yuyu.xiezuotai.domain.ExportOptions
+import site.yuyu.xiezuotai.domain.DailyStats
+import site.yuyu.xiezuotai.domain.RemoteBackupStatus
+import site.yuyu.xiezuotai.domain.ReplaceResponse
+import site.yuyu.xiezuotai.domain.SearchResponse
+import site.yuyu.xiezuotai.domain.TxtImportResult
+import site.yuyu.xiezuotai.domain.TxtPreview
 import site.yuyu.xiezuotai.domain.countWords
 import site.yuyu.xiezuotai.domain.formatDateTime
 import site.yuyu.xiezuotai.domain.localDateKey
@@ -57,6 +63,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     val snapshots: StateFlow<List<SnapshotEntity>> = dao.snapshots().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     val conflicts: StateFlow<List<ConflictEntity>> = dao.conflicts().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     val pendingCount: StateFlow<Int> = dao.pendingCount().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
+    /** P1-02：原始设置行（含 chapter.meta.* / book.characters.* 等动态键），供界面读取。 */
+    val settingRows: StateFlow<List<SettingEntity>> = dao.settingRows().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     private val _settings = MutableStateFlow(AppSettings())
     val settings: StateFlow<AppSettings> = _settings.asStateFlow()
@@ -242,6 +250,23 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         return restored
     }
 
+    /** P1-10：局部合并到当前章节。 */
+    suspend fun mergeChapterText(chapterId: String, liveText: String, mergedText: String): String? {
+        saveJob?.cancel()
+        saveJob = null
+        val merged = repo.mergeIntoChapter(chapterId, liveText, mergedText)
+        if (merged != null) {
+            if (activeChapterId == chapterId) {
+                activeText = merged
+                lastEditorWordCount = countWords(merged)
+                editorDirty = false
+                _editorSaved.value = true
+            }
+            scheduleSyncSoon()
+        }
+        return merged
+    }
+
     suspend fun markEditorTextApplied(chapterId: String, text: String) {
         if (activeChapterId != chapterId) beginEditor(chapterId, text)
         activeText = normalizeNewlines(text)
@@ -387,37 +412,39 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun syncNow(manual: Boolean = false) {
         if (syncJob?.isActive == true) return
-        syncJob = viewModelScope.launch {
-            if (!_hasCredentials.value && !repo.credentials.hasCredentials()) {
-                _sync.value = _sync.value.copy(
-                    busy = false,
-                    error = if (manual) "尚未设置站点账号密码，请到设置里填写" else _sync.value.error,
-                    hasCredentials = false,
+        syncJob = viewModelScope.launch { performSync(manual) }
+    }
+
+    private suspend fun performSync(manual: Boolean) {
+        if (!_hasCredentials.value && !repo.credentials.hasCredentials()) {
+            _sync.value = _sync.value.copy(
+                busy = false,
+                error = if (manual) "尚未设置站点账号密码，请到设置里填写" else _sync.value.error,
+                hasCredentials = false,
+            )
+            return
+        }
+        _sync.value = _sync.value.copy(busy = true, error = null, hasCredentials = true)
+        try {
+            flushEditorInternal()
+            val outcome = withContext(Dispatchers.IO) {
+                repo.syncNow(deviceId, currentDeviceName.ifBlank { "Android 设备" })
+            }
+            val lastSync = dao.meta("lastSyncAt")
+            if (outcome.ok) {
+                val detail = "推送 ${outcome.pushed} / 拉取 ${outcome.pulled}" +
+                    (if (outcome.epochReset) "（云端已重置，已重新拉取）" else "")
+                _sync.value = SyncUiState(
+                    busy = false, error = outcome.error, lastSyncAt = lastSync ?: nowIso(),
+                    lastResult = detail, hasCredentials = true,
                 )
-                return@launch
+                val id = activeChapterId
+                if (id != null && id in outcome.changedChapters) reloadEditorFromServerOnlyIfClean()
+            } else {
+                _sync.value = _sync.value.copy(busy = false, error = outcome.error ?: "同步失败", hasCredentials = true)
             }
-            _sync.value = _sync.value.copy(busy = true, error = null, hasCredentials = true)
-            try {
-                flushEditorInternal()
-                val outcome = withContext(Dispatchers.IO) {
-                    repo.syncNow(deviceId, currentDeviceName.ifBlank { "Android 设备" })
-                }
-                val lastSync = dao.meta("lastSyncAt")
-                if (outcome.ok) {
-                    val detail = "推送 ${outcome.pushed} / 拉取 ${outcome.pulled}" +
-                        (if (outcome.epochReset) "（云端已重置，已重新拉取）" else "")
-                    _sync.value = SyncUiState(
-                        busy = false, error = outcome.error, lastSyncAt = lastSync ?: nowIso(),
-                        lastResult = detail, hasCredentials = true,
-                    )
-                    val id = activeChapterId
-                    if (id != null && id in outcome.changedChapters) reloadEditorFromServerOnlyIfClean()
-                } else {
-                    _sync.value = _sync.value.copy(busy = false, error = outcome.error ?: "同步失败", hasCredentials = true)
-                }
-            } catch (e: Exception) {
-                _sync.value = _sync.value.copy(busy = false, error = e.message ?: "同步失败", hasCredentials = true)
-            }
+        } catch (e: Exception) {
+            _sync.value = _sync.value.copy(busy = false, error = e.message ?: "同步失败", hasCredentials = true)
         }
     }
 
@@ -429,7 +456,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     // ───────────── 导出 / 备份 ─────────────
 
     suspend fun buildLocalTxt(bookId: String): String? {
-        return repo.buildLocalTxt(bookId, _settings.value.exportOptions)
+        val opts = _settings.value.exportOptions.copy(template = _settings.value.exportTemplate)
+        return repo.buildLocalTxt(bookId, opts)
     }
 
     suspend fun buildLocalDocx(bookId: String): ByteArray? {
@@ -437,7 +465,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     suspend fun fetchServerExport(bookId: String, format: String): DownloadResult {
-        val opts: ExportOptions = _settings.value.exportOptions
+        val opts: ExportOptions = _settings.value.exportOptions.copy(template = _settings.value.exportTemplate)
         return withContext(Dispatchers.IO) { repo.fetchServerExport(bookId, format, opts) }
     }
 
@@ -448,4 +476,45 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         syncNow(false)
         return summary
     }
+
+    // ───────────── P1：搜索/替换、TXT 导入、统计、异地备份 ─────────────
+
+    suspend fun searchBook(bookId: String, query: String, caseSensitive: Boolean): SearchResponse =
+        withContext(Dispatchers.IO) { repo.searchBook(bookId, query, caseSensitive) }
+
+    suspend fun replaceInBook(bookId: String, query: String, replacement: String, caseSensitive: Boolean): ReplaceResponse {
+        val res = withContext(Dispatchers.IO) {
+            repo.replaceInBook(bookId, query, replacement, caseSensitive, deviceId)
+        }
+        performSync(false)
+        return res
+    }
+
+    suspend fun previewTxtImport(text: String, title: String): TxtPreview =
+        withContext(Dispatchers.IO) { repo.previewTxtImport(text, title) }
+
+    suspend fun importTxtBook(title: String, author: String, intro: String, text: String): TxtImportResult {
+        val res = withContext(Dispatchers.IO) { repo.importTxtBook(title, author, intro, text, deviceId) }
+        performSync(false)
+        return res
+    }
+
+    suspend fun pushTodayStats() {
+        val today = localDateKey()
+        val d = _daily.value
+        val words = if (d.date == today) d.added else 0
+        withContext(Dispatchers.IO) {
+            repo.pushDailyStat(deviceId, currentDeviceName.ifBlank { "Android 设备" }, today, words)
+        }
+    }
+
+    suspend fun fetchDailyStats(days: Int): DailyStats =
+        withContext(Dispatchers.IO) { repo.fetchDailyStats(days) }
+
+    suspend fun remoteBackupStatus(): RemoteBackupStatus =
+        withContext(Dispatchers.IO) { repo.remoteBackupStatus() }
+
+    suspend fun remoteBackupUpload(): String = withContext(Dispatchers.IO) { repo.remoteBackupUpload() }
+
+    suspend fun remoteBackupDrill(): String = withContext(Dispatchers.IO) { repo.remoteBackupDrill() }
 }

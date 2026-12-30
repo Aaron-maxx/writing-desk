@@ -8,6 +8,12 @@ import site.yuyu.xiezuotai.domain.ExportOptions
 import site.yuyu.xiezuotai.domain.TxtBook
 import site.yuyu.xiezuotai.domain.TxtChapter
 import site.yuyu.xiezuotai.domain.TxtVolume
+import site.yuyu.xiezuotai.domain.DailyStats
+import site.yuyu.xiezuotai.domain.RemoteBackupStatus
+import site.yuyu.xiezuotai.domain.ReplaceResponse
+import site.yuyu.xiezuotai.domain.SearchResponse
+import site.yuyu.xiezuotai.domain.TxtImportResult
+import site.yuyu.xiezuotai.domain.TxtPreview
 import site.yuyu.xiezuotai.domain.buildDocxBytes
 import site.yuyu.xiezuotai.domain.buildTxtLocal
 import site.yuyu.xiezuotai.domain.countWords
@@ -417,6 +423,20 @@ class WritingRepository(context: Context) {
         return updated.content
     }
 
+    /** P1-10：把所选 hunk 合并结果写入当前章节；合并前自动保存 beforeRestore 快照。 */
+    suspend fun mergeIntoChapter(chapterId: String, liveText: String, mergedText: String): String? {
+        saveChapterContent(chapterId, liveText)
+        val ch = dao.chapter(chapterId) ?: return null
+        createSnapshotRow(ch, "beforeRestore", ch.content, "局部合并前快照", ch.revision)
+        val text = normalizeNewlines(mergedText)
+        val updated = ch.copy(
+            content = text, wordCount = countWords(text), updatedAt = nowIso(),
+        )
+        dao.putChapter(updated)
+        queueMutation("chapter", chapterId, "upsert", chapterPayload(updated), ch.baseRevision)
+        return updated.content
+    }
+
     // ───────────────────────── 冲突解决 ─────────────────────────
 
     suspend fun resolveConflict(conflictId: String, resolution: String, deviceId: String, deviceName: String) {
@@ -693,6 +713,7 @@ class WritingRepository(context: Context) {
             .put("includeBookHeader", options.includeBookHeader)
             .put("includeVolumeTitles", options.includeVolumeTitles)
             .put("includeChapterTitles", options.includeChapterTitles)
+            .put("template", options.template)
         return api.exportBook(bookId, format, json)
     }
 
@@ -705,5 +726,61 @@ class WritingRepository(context: Context) {
             "导入成功：书 ${counts.optInt("books")}、卷 ${counts.optInt("volumes")}、章 ${counts.optInt("chapters")}、快照 ${counts.optInt("snapshots")}"
         } else "导入成功"
         return summary
+    }
+
+    // ───────────────────────── P1：搜索/替换、TXT 拆章、统计、异地备份 ─────────────────────────
+
+    suspend fun searchBook(bookId: String, query: String, caseSensitive: Boolean): SearchResponse =
+        parseSearchResponse(api.searchBook(bookId, query, caseSensitive))
+
+    suspend fun replaceInBook(
+        bookId: String,
+        query: String,
+        replacement: String,
+        caseSensitive: Boolean,
+        deviceId: String,
+    ): ReplaceResponse = parseReplaceResponse(api.replaceInBook(bookId, query, replacement, caseSensitive, deviceId))
+
+    suspend fun previewTxtImport(text: String, title: String): TxtPreview =
+        parseTxtPreview(api.previewTxtImport(text, title))
+
+    suspend fun importTxtBook(
+        title: String,
+        author: String,
+        intro: String,
+        text: String,
+        deviceId: String,
+    ): TxtImportResult {
+        val payload = JSONObject()
+            .put("title", title)
+            .put("author", author)
+            .put("intro", intro)
+            .put("text", text)
+            .put("deviceId", deviceId)
+        return parseTxtImportResult(api.importTxtBook(payload))
+    }
+
+    suspend fun pushDailyStat(deviceId: String, deviceName: String, date: String, words: Int) {
+        api.pushDailyStat(deviceId, deviceName, date, words)
+    }
+
+    suspend fun fetchDailyStats(days: Int): DailyStats = parseDailyStats(api.fetchDailyStats(days))
+
+    suspend fun remoteBackupStatus(): RemoteBackupStatus = parseRemoteBackupStatus(api.remoteBackupStatus())
+
+    suspend fun remoteBackupUpload(): String {
+        val res = api.remoteBackupUpload()
+        val upload = res.optJSONObject("upload")
+        val filename = upload?.optString("filename", "") ?: ""
+        val bytes = upload?.optInt("bytes", 0) ?: 0
+        return "已上传 $filename（$bytes 字节）"
+    }
+
+    suspend fun remoteBackupDrill(): String {
+        val res = api.remoteBackupDrill()
+        val remoteFile = res.optString("remoteFile", "")
+        val integrity = res.optString("integrity", "")
+        val bytes = res.optInt("bytes", 0)
+        return "恢复演练通过：$remoteFile，integrity=$integrity，$bytes 字节"
     }
 }

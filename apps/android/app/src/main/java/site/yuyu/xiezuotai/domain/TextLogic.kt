@@ -66,6 +66,8 @@ data class ExportOptions(
     val includeBookHeader: Boolean = true,
     val includeVolumeTitles: Boolean = true,
     val includeChapterTitles: Boolean = true,
+    // P1-06：default = txt-v1 默认模板；qimao = 七猫模板
+    val template: String = "default",
 )
 
 data class TxtBook(val id: String, val title: String, val author: String, val intro: String)
@@ -87,6 +89,7 @@ private fun chapterBlock(chapter: TxtChapter, options: ExportOptions): String? {
 
 /** txt-v1；与 Web 离线导出、服务端 buildTxt 相同算法，F4 黄金哈希一致。 */
 fun buildTxtLocal(book: TxtBook, volumesInput: List<TxtVolume>, chaptersInput: List<TxtChapter>, options: ExportOptions = ExportOptions()): String {
+    if (options.template == "qimao") return buildQimaoTxtLocal(book, volumesInput, chaptersInput, options)
     val volumes = volumesInput.filter { it.bookId == book.id && it.deletedAt == null }
     val chapters = chaptersInput.filter { it.bookId == book.id && it.deletedAt == null }
     val blocks = ArrayList<String>()
@@ -124,6 +127,69 @@ fun buildTxtLocal(book: TxtBook, volumesInput: List<TxtVolume>, chaptersInput: L
         val chs = chapters.filter { it.kind == "body" && it.volumeId == vol.id }
             .sortedWith(compareBy<TxtChapter> { it.sortOrder }.thenBy { it.createdAt })
         for (ch in chs) chapterBlock(ch, options)?.let { bodyBlocks.add(it) }
+    }
+    val hasBodyContent = bodyBlocks.any { trimBlankEdges(it).isNotEmpty() }
+    if (hasBodyContent) {
+        val showBodyHeading = options.includeBookHeader || options.includeOutline || options.includeVolumeTitles || options.includeChapterTitles
+        if (showBodyHeading) blocks.add("【正文】")
+        blocks.addAll(bodyBlocks)
+    }
+    val finalBlocks = blocks.map { trimBlankEdges(it) }.filter { it.isNotEmpty() }
+    return finalBlocks.joinToString("\n\n") + "\n"
+}
+
+private val QIMAO_CHAPTER_HEAD = Regex("^第[0-9０-９零一二三四五六七八九十百千万两〇]+(?:章|回|节)")
+
+/** P1-06：七猫模板（书名/作者/简介带标签、章节统一编号、保留大纲与正文分区）。 */
+fun buildQimaoTxtLocal(book: TxtBook, volumesInput: List<TxtVolume>, chaptersInput: List<TxtChapter>, options: ExportOptions = ExportOptions()): String {
+    val volumes = volumesInput.filter { it.bookId == book.id && it.deletedAt == null }
+        .sortedWith(compareBy<TxtVolume> { it.sortOrder }.thenBy { it.createdAt })
+    val chapters = chaptersInput.filter { it.bookId == book.id && it.deletedAt == null }
+    val blocks = ArrayList<String>()
+    if (options.includeBookHeader) {
+        val lines = ArrayList<String>()
+        val title = normalizeNewlines(book.title).trim()
+        if (title.isNotEmpty()) lines.add("书名：$title")
+        val author = normalizeNewlines(book.author).trim()
+        if (author.isNotEmpty()) lines.add("作者：$author")
+        val intro = trimBlankEdges(book.intro)
+        if (intro.isNotEmpty()) {
+            lines.add("简介：")
+            lines.add(intro)
+        }
+        if (lines.isNotEmpty()) blocks.add(lines.joinToString("\n"))
+    }
+    if (options.includeOutline) {
+        val outlines = chapters.filter { it.kind == "outline" }
+            .sortedWith(compareBy<TxtChapter> { it.sortOrder }.thenBy { it.createdAt })
+        val outBlocks = outlines.mapNotNull { chapterBlock(it, options) }
+        if (outBlocks.isNotEmpty()) {
+            blocks.add("【大纲】")
+            blocks.addAll(outBlocks)
+        }
+    }
+    val bodyBlocks = ArrayList<String>()
+    var chapterNo = 0
+    for (vol in volumes) {
+        if (options.includeVolumeTitles) {
+            val vt = trimBlankEdges(vol.title)
+            if (vt.isNotEmpty()) bodyBlocks.add(vt)
+        }
+        val chs = chapters.filter { it.kind == "body" && it.volumeId == vol.id }
+            .sortedWith(compareBy<TxtChapter> { it.sortOrder }.thenBy { it.createdAt })
+        for (ch in chs) {
+            val content = trimBlankEdges(ch.content)
+            if (content.isEmpty()) continue
+            chapterNo++
+            val rawTitle = trimBlankEdges(ch.title)
+            if (options.includeChapterTitles && rawTitle.isNotEmpty()) {
+                var title = rawTitle
+                if (!QIMAO_CHAPTER_HEAD.containsMatchIn(title)) title = "第${chapterNo}章 $title"
+                bodyBlocks.add("$title\n\n$content")
+            } else {
+                bodyBlocks.add(content)
+            }
+        }
     }
     val hasBodyContent = bodyBlocks.any { trimBlankEdges(it).isNotEmpty() }
     if (hasBodyContent) {
