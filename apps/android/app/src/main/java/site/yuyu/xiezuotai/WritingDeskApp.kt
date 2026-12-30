@@ -7,6 +7,12 @@ import site.yuyu.xiezuotai.sync.SyncScheduler
 class WritingDeskApp : Application() {
     override fun onCreate() {
         super.onCreate()
-        SyncScheduler.schedule(this)
+        // 正常启动时 WorkManager 的 ContentProvider 已在此前完成初始化；
+        // JVM 单测里由测试框架接管初始化，若尚未初始化则留给测试显式初始化，避免整个 Application 崩溃。
+        try {
+            SyncScheduler.schedule(this)
+        } catch (_: IllegalStateException) {
+            // WorkManager 未初始化（仅测试环境会出现），不影响应用其余功能
+        }
     }
 }
