@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "写作台",
-  "version": "0.1.0",
+  "productName": "writing-desk",
+  "version": "0.1.1",
   "identifier": "site.yuyu.xiezuotai.desktop",
   "build": {
     "frontendDist": "../../web/dist",
@@ -33,7 +33,7 @@
       "icons/icon.ico"
     ],
     "category": "Productivity",
-    "shortDescription": "写作台桌面客户端",
-    "longDescription": "写作台私有本地优先写作应用的桌面客户端，复用 Web 端界面。"
+    "shortDescription": "Writing Desk desktop client",
+    "longDescription": "Writing Desk desktop client reusing the Web UI."
   }
 }
