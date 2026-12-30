@@ -1,0 +1,27 @@
+{
+  "schemaVersion": 1,
+  "id": "theme-warm-paper",
+  "name": "暖纸",
+  "version": "1.0.0",
+  "type": "theme",
+  "description": "内置主题：暖白纸面与赭石强调色，适合长时间白天写作。",
+  "theme": {
+    "tokens": {
+      "bg": "#f4ead8",
+      "surface": "#fff8ec",
+      "surface2": "#efe1c9",
+      "ink": "#2e261c",
+      "ink2": "#6a5b46",
+      "ink3": "#94836a",
+      "line": "#ddcdb1",
+      "line2": "#c9b692",
+      "accent": "#8a5a2b",
+      "accent-ink": "#6e4620",
+      "accent-soft": "#eeddc0",
+      "warn": "#8a5c1f",
+      "warn-soft": "#f3e4c6",
+      "danger": "#a14637",
+      "danger-soft": "#f7e0db"
+    }
+  }
+}

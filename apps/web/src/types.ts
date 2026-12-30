@@ -117,6 +117,7 @@ export interface AppSettings {
   'shortcut.keymap': { save: string; find: string; format: string; undo: string; redo: string };
   'stats.dailyGoal': number;
   'export.template': 'default' | 'qimao';
+  'theme.plugin': string;
   'export.options': {
     includeOutline: boolean;
     includeBookHeader: boolean;

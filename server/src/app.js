@@ -13,9 +13,28 @@ export async function buildApp({
   db,
   webDir = process.env.WRITE_WEB_DIR || path.resolve(__dirname, '../../apps/web/dist'),
   backupDir = process.env.WRITE_BACKUP_DIR || '/root/backups/写作台',
+  dataDir = process.env.WRITE_DATA_DIR || path.resolve(__dirname, '../data'),
   logger = false,
 } = {}) {
   const app = Fastify({ logger, bodyLimit: 6 * 1024 * 1024, trustProxy: false });
+
+  // P2-03 桌面客户端（Tauri）以独立源访问本机/自建服务：只放行桌面客户端源与显式配置的来源
+  const desktopOrigins = new Set([
+    'tauri://localhost', 'http://tauri.localhost', 'https://tauri.localhost',
+    ...String(process.env.WRITE_CORS_ORIGINS || '').split(',').map((s) => s.trim()).filter(Boolean),
+  ]);
+  app.addHook('onRequest', async (req, reply) => {
+    const origin = req.headers.origin;
+    if (origin && desktopOrigins.has(origin)) {
+      reply.header('Access-Control-Allow-Origin', origin);
+      reply.header('Vary', 'Origin');
+      reply.header('Access-Control-Allow-Credentials', 'true');
+      reply.header('Access-Control-Allow-Methods', 'GET,POST,PUT,PATCH,DELETE,OPTIONS');
+      reply.header('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+      reply.header('Access-Control-Max-Age', '600');
+      if (req.method === 'OPTIONS') return reply.code(204).send();
+    }
+  });
 
   app.addHook('onRequest', async (req, reply) => {
     reply.header('X-Content-Type-Options', 'nosniff');
@@ -35,8 +54,8 @@ export async function buildApp({
   });
 
   // API 同时挂在 /write/api 与 /api（后者只供本机运维/测试直连使用；nginx 只对外暴露 /write/）
-  await app.register(async (instance) => registerApi(instance, { db, backupDir }), { prefix: '/write/api' });
-  await app.register(async (instance) => registerApi(instance, { db, backupDir }), { prefix: '/api' });
+  await app.register(async (instance) => registerApi(instance, { db, backupDir, dataDir }), { prefix: '/write/api' });
+  await app.register(async (instance) => registerApi(instance, { db, backupDir, dataDir }), { prefix: '/api' });
 
   app.get('/', async (req, reply) => reply.redirect('/write/'));
 

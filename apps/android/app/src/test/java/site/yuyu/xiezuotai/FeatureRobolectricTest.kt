@@ -132,4 +132,29 @@ class FeatureRobolectricTest {
         assertFalse(remote.configured)
         assertEquals(null, remote.host)
     }
+
+    @Test
+    fun parse_p2_ai_status_and_rich_doc() {
+        val off = site.yuyu.xiezuotai.data.parseAiStatus(JSONObject("""{"ok":true,"configured":false,"endpoint":"","model":"","hasKey":false}"""))
+        assertFalse(off.configured)
+        assertEquals("", off.endpoint)
+        val on = site.yuyu.xiezuotai.data.parseAiStatus(
+            JSONObject("""{"ok":true,"configured":true,"endpoint":"https://api.example.com/v1","model":"mock-1","hasKey":true}"""),
+        )
+        assertTrue(on.configured)
+        assertEquals("mock-1", on.model)
+        assertTrue(on.hasKey)
+
+        val doc = site.yuyu.xiezuotai.data.parseRichDoc(
+            JSONObject(
+                """{"ok":true,"doc":{"version":1,"blocks":[{"type":"heading","text":"雨夜","level":2},{"type":"paragraph","text":"　　雨下得很大。"},{"type":"image","assetId":"abc.png","alt":"插图","caption":"图 1"}]}}""",
+            ),
+        )
+        assertEquals(3, doc?.blocks?.size)
+        val lines = site.yuyu.xiezuotai.domain.richDocPreviewLines(doc!!)
+        assertEquals("【2级标题】雨夜", lines[0])
+        assertEquals("　　雨下得很大。", lines[1])
+        assertEquals("[图片：插图] 图注：图 1", lines[2])
+        assertEquals(null, site.yuyu.xiezuotai.data.parseRichDoc(JSONObject("""{"ok":true,"doc":null}""")))
+    }
 }

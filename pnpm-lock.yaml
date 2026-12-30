@@ -185,6 +185,8 @@ importers:
 
   .: {}
 
+  apps/desktop: {}
+
   apps/web:
     dependencies:
       '@codemirror/commands':

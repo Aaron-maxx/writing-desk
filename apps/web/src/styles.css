@@ -479,3 +479,28 @@ a { color: var(--accent-ink); }
   .stats-goal { align-items: stretch; }
   .heatmap { max-width: 100%; }
 }
+
+/* ───────── P2：图文排版、AI 辅助、插件/主题 ───────── */
+.rich-editor { flex: 1; min-height: 0; overflow: auto; padding: 18px 18px 70px; background: var(--surface); }
+.rich-toolbar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 8px; }
+.rich-hint { margin: 4px 0 12px; }
+.rich-blocks { display: flex; flex-direction: column; gap: 12px; }
+.rich-block { border: 1px solid var(--line); border-radius: 10px; padding: 10px; background: var(--bg); }
+.rich-block-head { display: flex; align-items: center; gap: 4px; margin-bottom: 6px; }
+.rich-block-type { font-size: 11px; color: var(--ink3); border: 1px solid var(--line); border-radius: 99px; padding: 1px 8px; }
+.rich-text { width: 100%; resize: vertical; min-height: 60px; }
+.rich-text.heading { font-size: 1.3em; font-weight: 700; min-height: 36px; }
+.rich-text.quote { border-left: 3px solid var(--accent); padding-left: 10px; color: var(--ink2); }
+.rich-level { width: auto; margin-bottom: 6px; }
+.rich-image-block { display: flex; flex-direction: column; gap: 8px; }
+.rich-image-block img { max-width: 100%; max-height: 420px; object-fit: contain; border-radius: 8px; border: 1px solid var(--line); align-self: flex-start; }
+.rich-image-fields { display: flex; flex-direction: column; gap: 6px; }
+.ai-status { border-radius: 8px; padding: 8px 10px; font-size: 12px; margin-bottom: 10px; }
+.ai-status.ok { background: var(--accent-soft); color: var(--accent-ink); }
+.ai-status.off { background: var(--warn-soft); color: var(--warn); }
+.ai-actions { margin: 10px 0; }
+.ai-run-row { display: flex; align-items: center; gap: 10px; margin: 10px 0; }
+.ai-result { min-height: 180px; }
+.ai-settings-actions { display: flex; gap: 8px; margin: 8px 0; }
+.plugin-list { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 8px; }
+.plugin-export { margin-top: 14px; padding-top: 12px; border-top: 1px dashed var(--line2); }

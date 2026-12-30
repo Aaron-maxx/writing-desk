@@ -10,6 +10,8 @@ import site.yuyu.xiezuotai.domain.TxtChapter
 import site.yuyu.xiezuotai.domain.TxtVolume
 import site.yuyu.xiezuotai.domain.DailyStats
 import site.yuyu.xiezuotai.domain.RemoteBackupStatus
+import site.yuyu.xiezuotai.domain.RichDocInfo
+import site.yuyu.xiezuotai.domain.AiStatusInfo
 import site.yuyu.xiezuotai.domain.ReplaceResponse
 import site.yuyu.xiezuotai.domain.SearchResponse
 import site.yuyu.xiezuotai.domain.TxtImportResult
@@ -782,5 +784,21 @@ class WritingRepository(context: Context) {
         val integrity = res.optString("integrity", "")
         val bytes = res.optInt("bytes", 0)
         return "恢复演练通过：$remoteFile，integrity=$integrity，$bytes 字节"
+    }
+
+    // ───────────── P2：图文预览、AI 辅助 ─────────────
+
+    suspend fun fetchRichDoc(chapterId: String): RichDocInfo? = parseRichDoc(api.fetchRichDoc(chapterId))
+
+    suspend fun aiStatus(): AiStatusInfo = parseAiStatus(api.aiStatus())
+
+    suspend fun saveAiConfig(endpoint: String, model: String, apiKey: String): AiStatusInfo =
+        parseAiStatus(api.saveAiConfig(endpoint, model, apiKey))
+
+    suspend fun clearAiConfig(): AiStatusInfo = parseAiStatus(api.clearAiConfig())
+
+    suspend fun aiAssist(action: String, text: String, instruction: String, context: String): String {
+        val res = api.aiAssist(action, text, instruction, context)
+        return res.optString("text", "")
     }
 }

@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "id": "export-chapter-list",
+  "name": "章节清单 TXT",
+  "version": "1.0.0",
+  "type": "export",
+  "description": "示例导出插件：输出书名、作者、目录与正文的纯文本清单。",
+  "export": {
+    "format": "txt",
+    "template": "书名：{{title}}\n作者：{{author}}\n\n目录：\n{{toc}}\n\n====================\n\n{{body}}\n"
+  }
+}

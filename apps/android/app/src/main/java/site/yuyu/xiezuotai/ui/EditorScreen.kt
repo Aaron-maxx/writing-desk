@@ -130,6 +130,9 @@ import site.yuyu.xiezuotai.data.ChapterEntity
 import site.yuyu.xiezuotai.data.DailyStatEntity
 import site.yuyu.xiezuotai.data.SnapshotEntity
 import site.yuyu.xiezuotai.domain.countWords
+import site.yuyu.xiezuotai.domain.AiStatusInfo
+import site.yuyu.xiezuotai.domain.RichDocInfo
+import site.yuyu.xiezuotai.domain.richDocPreviewLines
 import site.yuyu.xiezuotai.domain.formatDateTime
 import site.yuyu.xiezuotai.domain.formatLongDateTime
 import site.yuyu.xiezuotai.domain.formatText
@@ -157,6 +160,9 @@ interface EditorActions {
     fun onOpenSettings() {}
     fun openChapter(chapterId: String) {}
     fun showMessage(message: String) {}
+    suspend fun aiStatus(): AiStatusInfo = AiStatusInfo()
+    suspend fun aiAssist(action: String, text: String, instruction: String, context: String): String = ""
+    suspend fun fetchRichDoc(chapterId: String): RichDocInfo? = null
 }
 
 @Composable
@@ -211,6 +217,10 @@ fun EditorScreen(
             }
             override fun openChapter(chapterId: String) = onOpenChapter(chapterId)
             override fun showMessage(message: String) = messenger.show(message)
+            override suspend fun aiStatus(): AiStatusInfo = vm.aiStatus()
+            override suspend fun aiAssist(action: String, text: String, instruction: String, context: String): String =
+                vm.aiAssist(action, text, instruction, context)
+            override suspend fun fetchRichDoc(chapterId: String): RichDocInfo? = vm.fetchRichDoc(chapterId)
         }
     }
 
@@ -424,6 +434,16 @@ fun EditorContent(
     var renameOpen by remember { mutableStateOf(false) }
     var formatPreview by remember { mutableStateOf<String?>(null) }
     var confirmReplaceAll by remember { mutableStateOf(false) }
+    var aiOpen by remember { mutableStateOf(false) }
+    var aiAction by remember { mutableStateOf("continue") }
+    var aiInstruction by remember { mutableStateOf("") }
+    var aiResult by remember { mutableStateOf("") }
+    var aiBusy by remember { mutableStateOf(false) }
+    var aiError by remember { mutableStateOf("") }
+    var aiStatus by remember { mutableStateOf<AiStatusInfo?>(null) }
+    var richPreviewLines by remember { mutableStateOf<List<String>?>(null) }
+    var richPreviewTitle by remember { mutableStateOf("") }
+    var richLoading by remember { mutableStateOf(false) }
     var shortcutsExpanded by rememberSaveable { mutableStateOf(true) }
     fun notify(text: String) {
         actions.showMessage(text)
@@ -695,6 +715,31 @@ fun EditorContent(
                                     menuOpen = false
                                     restoreEditorFocus = editorHasFocus
                                     renameOpen = true
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("AI 辅助（生成/续写/润色）") },
+                                leadingIcon = { Icon(Icons.Filled.AutoFixHigh, contentDescription = null) },
+                                onClick = { menuOpen = false; aiOpen = true; aiError = ""; aiResult = "" },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("图文排版预览（只读）") },
+                                leadingIcon = { Icon(Icons.Filled.Description, contentDescription = null) },
+                                onClick = {
+                                    menuOpen = false
+                                    richLoading = true
+                                    richPreviewTitle = chapter.title
+                                    scope.launch {
+                                        try {
+                                            val doc = actions.fetchRichDoc(chapterId)
+                                            richPreviewLines = if (doc == null) emptyList() else richDocPreviewLines(doc)
+                                        } catch (e: Exception) {
+                                            richPreviewLines = emptyList()
+                                            notify("读取图文排版失败：${e.message ?: "网络错误"}")
+                                        } finally {
+                                            richLoading = false
+                                        }
+                                    }
                                 },
                             )
                             DropdownMenuItem(
@@ -1024,6 +1069,125 @@ fun EditorContent(
                 }) { Text("替换 ${matches.size} 处") }
             },
             dismissButton = { TextButton(onClick = { confirmReplaceAll = false }) { Text("取消") } },
+        )
+    }
+
+    if (aiOpen) {
+        LaunchedEffect(Unit) {
+            try { aiStatus = actions.aiStatus() } catch (e: Exception) { aiError = "读取 AI 状态失败：${e.message ?: "网络错误"}" }
+        }
+        val configured = aiStatus?.configured == true
+        AlertDialog(
+            onDismissRequest = { if (!aiBusy) aiOpen = false },
+            title = { Text("AI 辅助") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        when {
+                            aiStatus == null -> "检查 AI 配置中…"
+                            configured -> "已配置：${aiStatus?.model}（${aiStatus?.endpoint}）"
+                            else -> "未配置：请先到「设置 → AI 辅助」填写模型端点、模型名与密钥；未配置时不会发送任何内容。"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (configured) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf("continue" to "续写", "polish" to "润色", "generate" to "生成").forEach { (key, label) ->
+                            FilterChip(selected = aiAction == key, onClick = { aiAction = key; aiResult = ""; aiError = "" }, label = { Text(label) })
+                        }
+                    }
+                    Text(
+                        when (aiAction) {
+                            "continue" -> "续写：把当前正文发给模型，紧接其后继续写。"
+                            "polish" -> if (textFieldValue.selection.collapsed) "润色：未选中文字，将处理整章正文。" else "润色：处理当前选中的文字。"
+                            else -> "生成：根据要求与当前正文上下文生成片段。"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    OutlinedTextField(
+                        value = aiInstruction,
+                        onValueChange = { aiInstruction = it },
+                        label = { Text(if (aiAction == "generate") "生成要求（必填）" else "额外要求（可选）") },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Button(
+                        onClick = {
+                            scope.launch {
+                                aiBusy = true
+                                aiError = ""
+                                try {
+                                    val sel = textFieldValue.selection
+                                    val selected = if (!sel.collapsed) textFieldValue.text.substring(sel.min.coerceIn(0, textFieldValue.text.length), sel.max.coerceIn(0, textFieldValue.text.length)) else ""
+                                    val payloadText = when (aiAction) {
+                                        "polish" -> selected.ifBlank { textFieldValue.text }
+                                        "continue" -> textFieldValue.text
+                                        else -> ""
+                                    }
+                                    val payloadContext = if (aiAction == "generate") textFieldValue.text.takeLast(8000) else ""
+                                    aiResult = actions.aiAssist(aiAction, payloadText, aiInstruction, payloadContext)
+                                } catch (e: Exception) {
+                                    aiError = "调用失败：${e.message ?: "网络错误"}"
+                                } finally {
+                                    aiBusy = false
+                                }
+                            }
+                        },
+                        enabled = configured && !aiBusy && (aiAction != "generate" || aiInstruction.isNotBlank()),
+                    ) { Text(if (aiBusy) "生成中…" else "开始") }
+                    if (aiError.isNotBlank()) {
+                        Text(aiError, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                    }
+                    if (aiResult.isNotBlank()) {
+                        OutlinedTextField(
+                            value = aiResult,
+                            onValueChange = { aiResult = it },
+                            label = { Text("结果（可修改后插入）") },
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 140.dp),
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            TextButton(onClick = {
+                                aiOpen = false
+                                insertAtCursor(aiResult)
+                            }) { Text("插入到光标处") }
+                            TextButton(
+                                onClick = {
+                                    val start = textFieldValue.selection.min.coerceIn(0, textFieldValue.text.length)
+                                    val end = textFieldValue.selection.max.coerceIn(0, textFieldValue.text.length)
+                                    val newText = textFieldValue.text.substring(0, start) + aiResult + textFieldValue.text.substring(end)
+                                    applyTextChange(TextFieldValue(newText, selection = TextRange(start + aiResult.length)))
+                                    aiOpen = false
+                                },
+                                enabled = !textFieldValue.selection.collapsed,
+                            ) { Text("替换选中内容") }
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { aiOpen = false }, enabled = !aiBusy) { Text("关闭") } },
+        )
+    }
+
+    if (richPreviewLines != null) {
+        val lines = richPreviewLines ?: emptyList()
+        AlertDialog(
+            onDismissRequest = { richPreviewLines = null },
+            title = { Text("图文排版预览（只读）") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(richPreviewTitle, style = MaterialTheme.typography.titleSmall)
+                    if (lines.isEmpty()) {
+                        Text("本章还没有图文排版；可在 Web / 桌面端用「图文排版」编辑，保存后会同步到这里。", style = MaterialTheme.typography.bodySmall)
+                    } else {
+                        lines.forEach { line ->
+                            Text(line.ifBlank { " " }, style = MaterialTheme.typography.bodyMedium)
+                        }
+                        Spacer(Modifier.size(8.dp))
+                        Text("Android 端为只读文本预览（图片以占位说明显示），完整图文编辑在 Web / 桌面端。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { richPreviewLines = null }) { Text("关闭") } },
         )
     }
 

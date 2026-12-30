@@ -2,11 +2,14 @@ package site.yuyu.xiezuotai.data
 
 import org.json.JSONArray
 import org.json.JSONObject
+import site.yuyu.xiezuotai.domain.AiStatusInfo
 import site.yuyu.xiezuotai.domain.ChapterMeta
 import site.yuyu.xiezuotai.domain.CharacterCard
 import site.yuyu.xiezuotai.domain.DailyStatDay
 import site.yuyu.xiezuotai.domain.DailyStats
 import site.yuyu.xiezuotai.domain.RemoteBackupStatus
+import site.yuyu.xiezuotai.domain.RichBlockInfo
+import site.yuyu.xiezuotai.domain.RichDocInfo
 import site.yuyu.xiezuotai.domain.ReplaceChapterResult
 import site.yuyu.xiezuotai.domain.ReplaceResponse
 import site.yuyu.xiezuotai.domain.SearchMatch
@@ -242,4 +245,33 @@ fun characterCardsToJson(cards: List<CharacterCard>): JSONArray {
         )
     }
     return arr
+}
+
+/** P2-02：AI 状态响应解析。 */
+fun parseAiStatus(obj: JSONObject): AiStatusInfo = AiStatusInfo(
+    configured = obj.optBoolean("configured", false),
+    endpoint = str(obj, "endpoint"),
+    model = str(obj, "model"),
+    hasKey = obj.optBoolean("hasKey", false),
+)
+
+/** P2-01：图文文档响应解析（无图文排版时返回 null）。 */
+fun parseRichDoc(obj: JSONObject): RichDocInfo? {
+    val doc = obj.optJSONObject("doc") ?: return null
+    val arr = doc.optJSONArray("blocks") ?: JSONArray()
+    val blocks = ArrayList<RichBlockInfo>()
+    for (i in 0 until arr.length()) {
+        val b = arr.optJSONObject(i) ?: continue
+        blocks.add(
+            RichBlockInfo(
+                type = str(b, "type", "paragraph"),
+                text = str(b, "text"),
+                level = b.optInt("level", 2),
+                assetId = str(b, "assetId"),
+                alt = str(b, "alt"),
+                caption = str(b, "caption"),
+            ),
+        )
+    }
+    return RichDocInfo(blocks)
 }

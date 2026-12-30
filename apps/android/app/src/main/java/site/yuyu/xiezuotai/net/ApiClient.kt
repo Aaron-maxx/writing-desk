@@ -60,6 +60,10 @@ class ApiClient(
             .header("Accept", "application/json")
         if (method == "POST") {
             builder.post((body ?: JSONObject()).toString().toRequestBody(jsonMedia))
+        } else if (method == "DELETE") {
+            builder.delete()
+        } else if (method == "PUT") {
+            builder.put((body ?: JSONObject()).toString().toRequestBody(jsonMedia))
         } else {
             builder.get()
         }
@@ -186,6 +190,29 @@ class ApiClient(
     suspend fun remoteBackupUpload(): JSONObject = callJson("POST", "backup/remote/upload", JSONObject())
 
     suspend fun remoteBackupDrill(): JSONObject = callJson("POST", "backup/remote/drill", JSONObject())
+
+    // ───────────── P2：图文、AI 辅助 ─────────────
+
+    suspend fun fetchRichDoc(chapterId: String): JSONObject = callJson("GET", "rich/${enc(chapterId)}")
+
+    suspend fun aiStatus(): JSONObject = callJson("GET", "ai/status")
+
+    suspend fun saveAiConfig(endpoint: String, model: String, apiKey: String): JSONObject {
+        val body = JSONObject().put("endpoint", endpoint).put("model", model)
+        if (apiKey.isNotBlank()) body.put("apiKey", apiKey)
+        return callJson("POST", "ai/config", body)
+    }
+
+    suspend fun clearAiConfig(): JSONObject = callJson("DELETE", "ai/config")
+
+    suspend fun aiAssist(action: String, text: String, instruction: String, context: String): JSONObject {
+        val body = JSONObject()
+            .put("action", action)
+            .put("text", text)
+            .put("instruction", instruction)
+            .put("context", context)
+        return callJson("POST", "ai/assist", body)
+    }
 
     private fun enc(s: String): String = java.net.URLEncoder.encode(s, "UTF-8")
 }

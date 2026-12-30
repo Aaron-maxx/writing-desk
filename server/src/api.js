@@ -14,6 +14,15 @@ import {
 import {
   webdavConfig, uploadBackupToWebdav, runWebdavRestoreDrill,
 } from './remote-backup.js';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { getRichDoc, saveRichDoc, deleteRichDoc, getBookRichDocs, richToPlainText } from './rich.js';
+import { saveImageAsset, readImageAsset } from './assets.js';
+import { aiStatus, saveAiConfig, clearAiConfig, aiAssist, defaultAiConfigPath } from './ai.js';
+import { loadPlugins, findPlugin, renderExportPlugin, pluginExportMime, defaultPluginDirs } from './plugins.js';
+import { buildRichHtml } from './export/html.js';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 const HTTP_STATUS = {
   'bad-request': 400,
@@ -34,8 +43,113 @@ export function sendError(reply, err) {
   return reply.code(status).send({ ok: false, error: { code, message } });
 }
 
-export function registerApi(fastify, { db, backupDir = process.env.WRITE_BACKUP_DIR || '/root/backups/写作台' }) {
+export function registerApi(fastify, {
+  db,
+  backupDir = process.env.WRITE_BACKUP_DIR || '/root/backups/写作台',
+  dataDir = process.env.WRITE_DATA_DIR || path.resolve(__dirname, '../data'),
+  assetsDir = process.env.WRITE_ASSETS_DIR || path.join(dataDir, 'assets'),
+  pluginsDirs = null,
+  aiConfigPath = process.env.WRITE_AI_CONFIG || defaultAiConfigPath(dataDir),
+} = {}) {
+  const builtinPluginsDir = path.resolve(__dirname, '../plugins');
+  const getPluginsDirs = () => pluginsDirs || defaultPluginDirs({ builtinDir: builtinPluginsDir, dataDir });
+
   fastify.get('/health', async () => ({ ok: true, version: APP_VERSION, time: nowIso() }));
+
+  // P2-01 富文本/图文混排：图文文档独立存储（setting 键 chapter.rich.<chapterId>），正文纯文本不变
+  fastify.get('/rich/:chapterId', async (req, reply) => {
+    try {
+      const chapter = getChapter(db, req.params.chapterId);
+      if (!chapter) return sendError(reply, errorResponse('not-found', '章节不存在'));
+      const got = getRichDoc(db, req.params.chapterId);
+      return { ok: true, doc: got?.doc || null, revision: got?.revision || 0, plainText: got ? richToPlainText(got.doc) : null };
+    } catch (err) { return sendError(reply, err); }
+  });
+
+  fastify.put('/rich/:chapterId', async (req, reply) => {
+    try {
+      const { doc, deviceId = 'server' } = req.body || {};
+      return { ok: true, ...saveRichDoc(db, req.params.chapterId, doc, String(deviceId)) };
+    } catch (err) { return sendError(reply, err); }
+  });
+
+  fastify.delete('/rich/:chapterId', async (req, reply) => {
+    try {
+      return { ok: true, ...deleteRichDoc(db, req.params.chapterId, String(req.query?.deviceId || 'server')) };
+    } catch (err) { return sendError(reply, err); }
+  });
+
+  // P2-01 图片资源上传/读取（仅本机存储的位图，不抓取远程 URL）
+  fastify.post('/assets', async (req, reply) => {
+    try {
+      if (!req.isMultipart || !req.isMultipart()) throw errorResponse('bad-request', '需要 multipart/form-data 文件上传');
+      const file = await req.file();
+      if (!file) throw errorResponse('bad-request', '缺少 file 字段');
+      const buffer = await file.toBuffer();
+      return { ok: true, asset: saveImageAsset(buffer, file.mimetype, assetsDir) };
+    } catch (err) {
+      if (err?.code === 'FST_REQ_FILE_TOO_LARGE' || err?.code === 'FST_FILES_LIMIT') return sendError(reply, errorResponse('payload-too-large', '图片超过 10MB'));
+      return sendError(reply, err);
+    }
+  });
+
+  fastify.get('/assets/:id', async (req, reply) => {
+    const asset = readImageAsset(req.params.id, assetsDir);
+    if (!asset) return sendError(reply, errorResponse('not-found', '图片不存在'));
+    reply.header('Content-Type', asset.mime);
+    reply.header('Cache-Control', 'public, max-age=31536000, immutable');
+    return reply.send(asset.buffer);
+  });
+
+  // P2-02 AI 辅助：配置与密钥只存服务端本机（0600），状态接口不回显密钥
+  fastify.get('/ai/status', async () => ({ ok: true, ...aiStatus(aiConfigPath) }));
+
+  fastify.post('/ai/config', async (req, reply) => {
+    try {
+      const { endpoint, model, apiKey, clearKey = false } = req.body || {};
+      saveAiConfig(aiConfigPath, { endpoint, model, apiKey }, { clearKey: Boolean(clearKey) });
+      return { ok: true, ...aiStatus(aiConfigPath) };
+    } catch (err) { return sendError(reply, err); }
+  });
+
+  fastify.delete('/ai/config', async () => {
+    clearAiConfig(aiConfigPath);
+    return { ok: true, ...aiStatus(aiConfigPath) };
+  });
+
+  fastify.post('/ai/assist', async (req, reply) => {
+    try {
+      const { action, text = '', instruction = '', context = '' } = req.body || {};
+      return await aiAssist(aiConfigPath, { action, text, instruction, context });
+    } catch (err) { return sendError(reply, err); }
+  });
+
+  // P2-04 插件/主题扩展（声明式、本机受信任来源）
+  fastify.get('/plugins', async () => {
+    const result = loadPlugins(getPluginsDirs());
+    return { ok: true, plugins: result.plugins, errors: result.errors };
+  });
+
+  fastify.post('/export/plugin', async (req, reply) => {
+    try {
+      const { bookId, pluginId, options = {} } = req.body || {};
+      if (!bookId || !pluginId) throw errorResponse('bad-request', '缺少 bookId 或 pluginId');
+      const plugin = findPlugin(getPluginsDirs(), String(pluginId));
+      if (!plugin || plugin.type !== 'export') throw errorResponse('not-found', '导出插件不存在');
+      const data = getBookExportData(db, String(bookId));
+      if (!data) throw errorResponse('not-found', '作品不存在或已删除');
+      const text = renderExportPlugin(plugin, data, options || {});
+      const ext = plugin.export.format;
+      const stamp = formatLocalStamp(new Date());
+      const filename = `${sanitizeFilename(data.book.title)}_${plugin.id}_${stamp}.${ext}`;
+      const buffer = Buffer.from(text, 'utf8');
+      reply.header('Content-Type', pluginExportMime(ext));
+      reply.header('Content-Disposition', `attachment; filename="export.${ext}"; filename*=UTF-8''${encodeURIComponent(filename)}`);
+      reply.header('X-Content-SHA256', sha256Hex(buffer));
+      reply.header('Cache-Control', 'no-store');
+      return reply.send(buffer);
+    } catch (err) { return sendError(reply, err); }
+  });
 
   fastify.get('/sync/pull', async (req) => {
     const { since = '0', limit = '200', deviceId = '', deviceName = '' } = req.query || {};
@@ -142,7 +256,7 @@ export function registerApi(fastify, { db, backupDir = process.env.WRITE_BACKUP_
     try {
       const { bookId, format = 'txt', options = {} } = req.body || {};
       if (!bookId) throw errorResponse('bad-request', '缺少 bookId');
-      if (!['txt', 'docx', 'pdf', 'md', 'epub'].includes(format)) throw errorResponse('bad-request', 'format 只能是 txt/docx/pdf/md/epub');
+      if (!['txt', 'docx', 'pdf', 'md', 'epub', 'html'].includes(format)) throw errorResponse('bad-request', 'format 只能是 txt/docx/pdf/md/epub/html');
       const data = getBookExportData(db, String(bookId));
       if (!data) throw errorResponse('not-found', '作品不存在或已删除');
       const opts = normalizeExportOptions(options);
@@ -165,10 +279,15 @@ export function registerApi(fastify, { db, backupDir = process.env.WRITE_BACKUP_
         buffer = Buffer.from(buildMarkdown(data, opts), 'utf8');
         mime = 'text/markdown; charset=utf-8';
         ext = 'md';
-      } else {
+      } else if (format === 'epub') {
         buffer = buildEpub(data, opts);
         mime = 'application/epub+zip';
         ext = 'epub';
+      } else {
+        const richDocs = getBookRichDocs(db, String(bookId));
+        buffer = Buffer.from(buildRichHtml(data, { richDocs, assetsDir, options: opts }), 'utf8');
+        mime = 'text/html; charset=utf-8';
+        ext = 'html';
       }
       const stamp = formatLocalStamp(new Date());
       const filename = `${sanitizeFilename(data.book.title)}_${ext.toUpperCase()}_${stamp}.${ext}`;

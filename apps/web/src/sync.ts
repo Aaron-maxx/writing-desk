@@ -48,7 +48,59 @@ export function setDeviceName(name: string): void {
 
 export function apiUrl(path: string): string {
   const clean = path.replace(/^\/+/, '');
+  const base = getApiBase() || desktopDefaultBase();
+  if (base) return `${base.replace(/\/+$/, '')}/api/${clean}`;
   return new URL(`api/${clean}`, document.baseURI).toString();
+}
+
+// P2-03 桌面客户端：Tauri WebView 里页面不是从服务端源加载，需要显式服务地址；
+// 浏览器里留空即沿用同源 /write/api。
+export function getApiBase(): string {
+  try { return (localStorage.getItem('writingdesk.apiBase') || '').trim(); } catch { return ''; }
+}
+
+export function setApiBase(base: string): void {
+  try {
+    const clean = String(base || '').trim().replace(/\/+$/, '');
+    if (clean) localStorage.setItem('writingdesk.apiBase', clean);
+    else localStorage.removeItem('writingdesk.apiBase');
+  } catch { /* ignore */ }
+}
+
+export function hasBasicAuth(): boolean {
+  try { return Boolean(localStorage.getItem('writingdesk.basicAuth')); } catch { return false; }
+}
+
+export function setBasicAuth(username: string, password: string): void {
+  try {
+    if (!username && !password) { localStorage.removeItem('writingdesk.basicAuth'); return; }
+    localStorage.setItem('writingdesk.basicAuth', btoa(unescape(encodeURIComponent(`${username}:${password}`))));
+  } catch { /* ignore */ }
+}
+
+function desktopDefaultBase(): string {
+  if (typeof window === 'undefined') return '';
+  const w = window as unknown as { __TAURI_INTERNALS__?: unknown; __TAURI__?: unknown };
+  return w.__TAURI_INTERNALS__ || w.__TAURI__ ? 'http://127.0.0.1:3090/write' : '';
+}
+
+function apiAuthHeaders(): Record<string, string> {
+  const base = getApiBase() || desktopDefaultBase();
+  if (!base) return {};
+  try {
+    const raw = localStorage.getItem('writingdesk.basicAuth');
+    if (raw) return { Authorization: `Basic ${raw}` };
+  } catch { /* ignore */ }
+  return {};
+}
+
+export function apiFetch(path: string, init?: RequestInit): Promise<Response> {
+  const crossOrigin = Boolean(getApiBase() || desktopDefaultBase());
+  return fetch(apiUrl(path), {
+    ...init,
+    credentials: crossOrigin ? 'omit' : 'same-origin',
+    headers: { ...apiAuthHeaders(), ...(init?.headers || {}) },
+  });
 }
 
 export class ApiError extends Error {
@@ -79,8 +131,7 @@ async function readError(res: Response): Promise<ApiError> {
 async function fetchJson<T = any>(path: string, init?: RequestInit): Promise<T> {
   let res: Response;
   try {
-    res = await fetch(apiUrl(path), {
-      credentials: 'same-origin',
+    res = await apiFetch(path, {
       ...init,
       headers: { 'Content-Type': 'application/json', ...(init?.headers || {}) },
     });
@@ -341,11 +392,11 @@ export async function resolveConflictRemote(conflictId: string, resolution: 'kee
   });
 }
 
-export async function fetchServerExport(bookId: string, format: 'txt' | 'docx' | 'pdf' | 'md' | 'epub', options: Record<string, unknown>): Promise<{ blob: Blob; filename: string; sha256: string | null }> {
+export async function fetchServerExport(bookId: string, format: 'txt' | 'docx' | 'pdf' | 'md' | 'epub' | 'html', options: Record<string, unknown>): Promise<{ blob: Blob; filename: string; sha256: string | null }> {
   let res: Response;
   try {
-    res = await fetch(apiUrl('export'), {
-      method: 'POST', credentials: 'same-origin',
+    res = await apiFetch('export', {
+      method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ bookId, format, options }),
     });
@@ -362,7 +413,7 @@ export async function fetchServerExport(bookId: string, format: 'txt' | 'docx' |
 export async function fetchBackupExport(): Promise<{ blob: Blob; filename: string }> {
   let res: Response;
   try {
-    res = await fetch(apiUrl('backup/export'), { method: 'GET', credentials: 'same-origin' });
+    res = await apiFetch('backup/export', { method: 'GET' });
   } catch { throw new ApiError('无法连接服务器（备份导出需要联网）', 'network', 0); }
   if (!res.ok) throw await readError(res);
   const blob = await res.blob();
@@ -378,7 +429,7 @@ export async function uploadBackupImport(file: File): Promise<any> {
   form.append('file', file);
   let res: Response;
   try {
-    res = await fetch(apiUrl('backup/import'), { method: 'POST', credentials: 'same-origin', body: form });
+    res = await apiFetch('backup/import', { method: 'POST', body: form });
   } catch { throw new ApiError('无法连接服务器（备份导入需要联网）', 'network', 0); }
   if (!res.ok) throw await readError(res);
   return res.json();
@@ -449,4 +500,88 @@ export async function uploadRemoteBackup(): Promise<any> {
 
 export async function drillRemoteBackup(): Promise<any> {
   return fetchJson('backup/remote/drill', { method: 'POST', body: '{}' });
+}
+
+// ───────────── P2：图文、AI 辅助、插件/主题 ─────────────
+
+export interface RichBlock {
+  type: 'paragraph' | 'quote' | 'heading' | 'image';
+  text?: string; level?: number; assetId?: string; alt?: string; caption?: string;
+}
+export interface RichDoc { version: number; blocks: RichBlock[] }
+export interface AssetInfo { id: string; filename: string; mime: string; size: number; sha256: string }
+
+export async function fetchRichDoc(chapterId: string): Promise<{ doc: RichDoc | null; revision: number; plainText: string | null }> {
+  return fetchJson(`rich/${encodeURIComponent(chapterId)}`);
+}
+
+export async function saveRichDoc(chapterId: string, doc: RichDoc): Promise<{ doc: RichDoc; revision: number }> {
+  const device = getDeviceInfo();
+  return fetchJson(`rich/${encodeURIComponent(chapterId)}`, { method: 'PUT', body: JSON.stringify({ doc, deviceId: device.deviceId }) });
+}
+
+export async function deleteRichDocApi(chapterId: string): Promise<void> {
+  const device = getDeviceInfo();
+  await fetchJson(`rich/${encodeURIComponent(chapterId)}?deviceId=${encodeURIComponent(device.deviceId)}`, { method: 'DELETE' });
+}
+
+export function assetUrl(id: string): string {
+  return apiUrl(`assets/${encodeURIComponent(id)}`);
+}
+
+export async function uploadAsset(file: File): Promise<AssetInfo> {
+  const form = new FormData();
+  form.append('file', file);
+  let res: Response;
+  try { res = await apiFetch('assets', { method: 'POST', body: form }); } catch { throw new ApiError('无法连接服务器（上传图片需要联网）', 'network', 0); }
+  if (!res.ok) throw await readError(res);
+  const data = await res.json() as { asset: AssetInfo };
+  return data.asset;
+}
+
+export interface AiStatus { configured: boolean; endpoint: string; endpointHost?: string; model: string; hasKey: boolean; updatedAt: string | null }
+export interface AiAssistResult { ok: boolean; action: string; text: string; model: string; usage: { promptTokens: number | null; completionTokens: number | null } | null }
+
+export async function fetchAiStatus(): Promise<AiStatus> {
+  return fetchJson<AiStatus>('ai/status');
+}
+
+export async function saveAiConfigApi(payload: { endpoint?: string; model?: string; apiKey?: string; clearKey?: boolean }): Promise<AiStatus> {
+  return fetchJson<AiStatus>('ai/config', { method: 'POST', body: JSON.stringify(payload) });
+}
+
+export async function clearAiConfigApi(): Promise<AiStatus> {
+  return fetchJson<AiStatus>('ai/config', { method: 'DELETE' });
+}
+
+export async function aiAssistApi(payload: { action: 'generate' | 'continue' | 'polish'; text?: string; instruction?: string; context?: string }): Promise<AiAssistResult> {
+  return fetchJson<AiAssistResult>('ai/assist', { method: 'POST', body: JSON.stringify(payload) });
+}
+
+export interface PluginManifest {
+  id: string; name: string; version: string; type: 'theme' | 'export'; description: string;
+  theme?: { tokens: Record<string, string> };
+  export?: { format: 'txt' | 'md' | 'html'; template: string };
+}
+export interface PluginListResponse { ok: boolean; plugins: PluginManifest[]; errors: { dir: string; error: string }[] }
+
+export async function fetchPlugins(): Promise<PluginListResponse> {
+  return fetchJson<PluginListResponse>('plugins');
+}
+
+export async function fetchPluginExport(bookId: string, pluginId: string, options: Record<string, unknown>): Promise<{ blob: Blob; filename: string; sha256: string | null }> {
+  let res: Response;
+  try {
+    res = await apiFetch('export/plugin', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ bookId, pluginId, options }),
+    });
+  } catch { throw new ApiError('无法连接服务器（导出需要联网）', 'network', 0); }
+  if (!res.ok) throw await readError(res);
+  const blob = await res.blob();
+  const cd = res.headers.get('Content-Disposition') || '';
+  let filename = `export-${pluginId}`;
+  const m = /filename\*=UTF-8''([^;]+)/i.exec(cd);
+  if (m) { try { filename = decodeURIComponent(m[1]); } catch { /* ignore */ } }
+  return { blob, filename, sha256: res.headers.get('X-Content-SHA256') };
 }

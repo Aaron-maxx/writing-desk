@@ -135,3 +135,37 @@ fun parseShortcut(combo: String): ParsedShortcut? {
     if (key.isEmpty()) return null
     return ParsedShortcut(ctrl = ctrl, shift = shift, alt = alt, meta = meta, key = key)
 }
+
+/** P2-02：AI 辅助状态（密钥不在端上保存，也不回显）。 */
+data class AiStatusInfo(
+    val configured: Boolean = false,
+    val endpoint: String = "",
+    val model: String = "",
+    val hasKey: Boolean = false,
+)
+
+/** P2-01：图文排版块（Android 只读预览，完整编辑在 Web/桌面）。 */
+data class RichBlockInfo(
+    val type: String,
+    val text: String = "",
+    val level: Int = 2,
+    val assetId: String = "",
+    val alt: String = "",
+    val caption: String = "",
+)
+
+data class RichDocInfo(val blocks: List<RichBlockInfo> = emptyList())
+
+/** 把图文块转成纯文本预览行（图片显示占位说明，不联网拉图）。 */
+fun richDocPreviewLines(doc: RichDocInfo): List<String> {
+    val out = ArrayList<String>()
+    for (b in doc.blocks) {
+        when (b.type) {
+            "heading" -> out.add("【${b.level}级标题】${b.text}")
+            "quote" -> out.add("＞ ${b.text}")
+            "image" -> out.add("[图片：${b.alt.ifBlank { b.assetId }}]${if (b.caption.isNotBlank()) " 图注：${b.caption}" else ""}")
+            else -> out.add(b.text)
+        }
+    }
+    return out
+}

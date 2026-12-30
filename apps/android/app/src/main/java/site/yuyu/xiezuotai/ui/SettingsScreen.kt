@@ -16,6 +16,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
+import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.FileUpload
@@ -49,6 +50,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -69,6 +71,7 @@ import site.yuyu.xiezuotai.AppViewModel
 import site.yuyu.xiezuotai.BuildConfig
 import site.yuyu.xiezuotai.SyncUiState
 import site.yuyu.xiezuotai.data.AppSettings
+import site.yuyu.xiezuotai.domain.AiStatusInfo
 import site.yuyu.xiezuotai.domain.ExportOptions
 import site.yuyu.xiezuotai.domain.ShortcutKeymap
 import site.yuyu.xiezuotai.data.keymapToJson
@@ -88,6 +91,9 @@ data class SettingsCallbacks(
     val onSaveCredentials: (String, String, String) -> Unit = { _, _, _ -> },
     val onClearCredentials: () -> Unit = {},
     val onSaveDeviceName: (String) -> Unit = {},
+    val onLoadAiStatus: suspend () -> AiStatusInfo = { AiStatusInfo() },
+    val onSaveAiConfig: suspend (String, String, String) -> AiStatusInfo = { _, _, _ -> AiStatusInfo() },
+    val onClearAiConfig: suspend () -> AiStatusInfo = { AiStatusInfo() },
 )
 
 @Composable
@@ -135,6 +141,9 @@ fun SettingsScreen(
                     messenger.show("快捷键栏已保存。")
                 }
             },
+            onLoadAiStatus = { vm.aiStatus() },
+            onSaveAiConfig = { endpoint, model, apiKey -> vm.saveAiConfig(endpoint, model, apiKey) },
+            onClearAiConfig = { vm.clearAiConfig() },
             onSaveKeymap = { km ->
                 scope.launch {
                     vm.updateSetting("shortcut.keymap", keymapToJson(km))
@@ -464,6 +473,10 @@ fun SettingsContent(
                     }
                 }
 
+                item(key = "ai") {
+                    AiSettingsCard(callbacks)
+                }
+
                 item(key = "about") {
                     Text(
                         "写作台 Android ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})\n" +
@@ -475,6 +488,115 @@ fun SettingsContent(
                     )
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun AiSettingsCard(callbacks: SettingsCallbacks) {
+    var status by remember { mutableStateOf<AiStatusInfo?>(null) }
+    var endpoint by remember { mutableStateOf("") }
+    var model by remember { mutableStateOf("") }
+    var apiKey by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var notice by remember { mutableStateOf("") }
+    val scope = rememberCoroutineScope()
+
+    LaunchedEffect(Unit) {
+        try {
+            val s = callbacks.onLoadAiStatus()
+            status = s
+            endpoint = s.endpoint
+            model = s.model
+        } catch (e: Exception) {
+            notice = "读取 AI 配置失败：${e.message ?: "网络错误"}"
+        }
+    }
+
+    SettingsCard(title = "AI 辅助（生成 / 续写 / 润色）", icon = Icons.Filled.AutoFixHigh) {
+        val s = status
+        Text(
+            when {
+                s == null -> "读取中…"
+                s.configured -> "已配置：${s.model}（${s.endpoint}）${if (s.hasKey) " · 已保存密钥" else " · 未设置密钥"}"
+                else -> "未配置：AI 辅助不可用，不会发送任何内容"
+            },
+            style = MaterialTheme.typography.bodySmall,
+            color = if (s?.configured == true) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+        )
+        Spacer(Modifier.size(8.dp))
+        OutlinedTextField(
+            value = endpoint,
+            onValueChange = { endpoint = it },
+            label = { Text("模型端点（OpenAI 兼容，如 https://api.example.com/v1）") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        OutlinedTextField(
+            value = model,
+            onValueChange = { model = it },
+            label = { Text("模型名称") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        OutlinedTextField(
+            value = apiKey,
+            onValueChange = { apiKey = it },
+            label = { Text(if (s?.hasKey == true) "API 密钥（已保存，留空不修改）" else "API 密钥") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Text(
+            "密钥只提交给服务端保存（0600 文件），不回显、不入日志、不进备份；本应用不读取或复用 dsh 的模型凭据。",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(Modifier.size(8.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Button(
+                onClick = {
+                    scope.launch {
+                        busy = true
+                        notice = ""
+                        try {
+                            val updated = callbacks.onSaveAiConfig(endpoint.trim(), model.trim(), apiKey.trim())
+                            status = updated
+                            apiKey = ""
+                            notice = "AI 配置已保存到服务端（密钥不回显）。"
+                        } catch (e: Exception) {
+                            notice = "保存失败：${e.message ?: "网络错误"}"
+                        } finally {
+                            busy = false
+                        }
+                    }
+                },
+                enabled = !busy && endpoint.isNotBlank() && model.isNotBlank(),
+            ) { Text(if (busy) "处理中…" else "保存 AI 配置") }
+            if (s?.configured == true) {
+                Spacer(Modifier.size(8.dp))
+                OutlinedButton(
+                    onClick = {
+                        scope.launch {
+                            busy = true
+                            try {
+                                status = callbacks.onClearAiConfig()
+                                endpoint = ""
+                                model = ""
+                                apiKey = ""
+                                notice = "已清除 AI 配置。"
+                            } catch (e: Exception) {
+                                notice = "清除失败：${e.message ?: "网络错误"}"
+                            } finally {
+                                busy = false
+                            }
+                        }
+                    },
+                    enabled = !busy,
+                ) { Text("清除配置") }
+            }
+        }
+        if (notice.isNotBlank()) {
+            Text(notice, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }

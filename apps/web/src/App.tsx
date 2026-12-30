@@ -12,12 +12,16 @@ import type { AppSettings } from './types';
 import {
   syncNow, resolveConflictRemote, fetchServerExport, fetchBackupExport, uploadBackupImport,
   getDeviceInfo, setDeviceName, pushDailyStats, fetchRemoteBackupStatus, uploadRemoteBackup, drillRemoteBackup,
+  fetchPlugins, fetchPluginExport, getApiBase, setApiBase, hasBasicAuth, setBasicAuth,
+  type PluginManifest,
   type SyncResult,
 } from './sync';
 import {
   StatsModal, SearchReplaceModal, TxtImportModal, ChapterMetaModal, CharacterModal, HistoryModalP1,
   type ChapterMeta, type CharacterCard,
 } from './P1Modals';
+import AiSettings from './AiSettings';
+import PluginSettings from './PluginSettings';
 
 type View = 'shelf' | 'book' | 'editor' | 'settings' | 'export' | 'trash';
 
@@ -208,6 +212,12 @@ export default function App() {
   const [metaChapter, setMetaChapter] = useState<Chapter | null>(null);
   const [charModal, setCharModal] = useState<CharacterCard | null>(null);
   const [remoteStatus, setRemoteStatus] = useState<{ configured: boolean; dir: string; host: string | null } | null>(null);
+  const [plugins, setPlugins] = useState<PluginManifest[]>([]);
+  const [pluginErrors, setPluginErrors] = useState<{ dir: string; error: string }[]>([]);
+  const [exportPluginId, setExportPluginId] = useState('');
+  const [desktopBase, setDesktopBase] = useState(() => getApiBase());
+  const [desktopAuthUser, setDesktopAuthUser] = useState('');
+  const [desktopAuthPass, setDesktopAuthPass] = useState('');
   const [remoteBusy, setRemoteBusy] = useState('');
   const [remoteMsg, setRemoteMsg] = useState('');
   const [isWide, setIsWide] = useState(typeof window !== 'undefined' && window.innerWidth >= 1100);
@@ -444,6 +454,33 @@ export default function App() {
   useEffect(() => {
     document.documentElement.dataset.theme = settings['editor.theme'];
   }, [settings]);
+
+  // P2-04：主题插件只覆盖白名单 CSS 变量；卸载/切换时清除
+  useEffect(() => {
+    const root = document.documentElement;
+    const plugin = plugins.find((p) => p.type === 'theme' && p.id === settings['theme.plugin']);
+    const tokens = plugin?.theme?.tokens || {};
+    const keys = Object.keys(tokens);
+    for (const key of keys) root.style.setProperty(`--${key}`, tokens[key]);
+    return () => { for (const key of keys) root.style.removeProperty(`--${key}`); };
+  }, [plugins, settings]);
+
+  // P2-04：读取本机受信任插件列表（主题与导出插件）
+  const reloadPlugins = useCallback(async () => {
+    try {
+      const res = await fetchPlugins();
+      setPlugins(res.plugins || []);
+      setPluginErrors(res.errors || []);
+    } catch { /* 离线时保留已有列表 */ }
+  }, []);
+
+  useEffect(() => {
+    void reloadPlugins();
+  }, [reloadPlugins]);
+
+  useEffect(() => {
+    if (view === 'settings' || view === 'export') void reloadPlugins();
+  }, [view, reloadPlugins]);
 
   // P1-04：全局保存快捷键（其余编辑快捷键由 Editor 的 CodeMirror keymap 处理）
   useEffect(() => {
@@ -1097,7 +1134,7 @@ export default function App() {
   };
 
   // ---------- 导出/备份 ----------
-  const [exportFormat, setExportFormat] = useState<'txt' | 'md' | 'epub' | 'docx' | 'pdf'>('txt');
+  const [exportFormat, setExportFormat] = useState<'txt' | 'md' | 'epub' | 'docx' | 'pdf' | 'html'>('txt');
   const [exportBusy, setExportBusy] = useState(false);
   const [importBusy, setImportBusy] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -1149,6 +1186,25 @@ export default function App() {
       downloadBlob(blob, filename);
       notify('已导出全量备份 ZIP');
     } catch (err) { notify(`备份导出失败：${err instanceof Error ? err.message : String(err)}`); }
+  };
+
+  // P2-04：声明式导出插件（服务端按插件模板渲染，不执行远程代码）
+  const doPluginExport = async () => {
+    if (!currentBook) { notify('先在书架打开一本书'); return; }
+    if (!exportPluginId) { notify('先选择一个导出插件'); return; }
+    await flushSave(savingChapterIdRef.current);
+    setExportBusy(true);
+    try {
+      if (!navigator.onLine) { notify('离线时无法使用导出插件（需要联网由服务端渲染）'); return; }
+      const syncRes = await runSync(false);
+      if (syncRes && syncRes.ok === false && !syncRes.offline) { notify(`同步失败，无法导出：${syncRes.error || ''}`); return; }
+      const opts = normalizeExportOptions({ ...exportOptions, template: settings['export.template'] });
+      const { blob, filename } = await fetchPluginExport(currentBook.id, exportPluginId, { ...opts });
+      downloadBlob(blob, filename);
+      notify(`已导出插件模板：${exportPluginId}`);
+    } catch (err) {
+      notify(`导出失败：${err instanceof Error ? err.message : String(err)}`);
+    } finally { setExportBusy(false); }
   };
 
   const onImportFile = async (file: File | null) => {
@@ -1459,6 +1515,14 @@ export default function App() {
                           {(['day', 'night', 'eye'] as const).map((t) => <button key={t} className={settings['editor.theme'] === t ? 'on' : ''} onClick={() => { void updateSetting('editor.theme', t); }}>{t === 'day' ? '日间' : t === 'night' ? '夜间' : '护眼'}</button>)}
                         </div>
                       </div>
+                      {plugins.some((p) => p.type === 'theme') && (
+                        <div className="field"><div className="field-label"><b>主题插件</b><small>声明式主题包，覆盖内置配色</small></div>
+                          <div className="seg">
+                            <button className={!settings['theme.plugin'] ? 'on' : ''} onClick={() => { void updateSetting('theme.plugin', ''); }}>不用插件</button>
+                            {plugins.filter((p) => p.type === 'theme').map((p) => <button key={p.id} className={settings['theme.plugin'] === p.id ? 'on' : ''} title={p.description} onClick={() => { void updateSetting('theme.plugin', p.id); }}>{p.name}</button>)}
+                          </div>
+                        </div>
+                      )}
                       <div className="field"><div className="field-label"><b>字体</b><small>系统字体栈</small></div>
                         <div className="seg">
                           {(['sans', 'serif', 'mono'] as const).map((f) => <button key={f} className={settings['editor.fontFamily'] === f ? 'on' : ''} onClick={() => { void updateSetting('editor.fontFamily', f); }}>{f === 'sans' ? '无衬线' : f === 'serif' ? '衬线' : '等宽'}</button>)}
@@ -1543,6 +1607,44 @@ export default function App() {
                       <p className="muted smalltext">浏览器登录弹窗（basic auth）由站点统一管理；App 不保存第二套令牌。密码不会写入本地或日志。</p>
                     </div>
                   </section>
+                  <section className="card">
+                    <div className="card-head"><h3>桌面客户端连接</h3><small>仅桌面版 / 跨源访问时需要</small></div>
+                    <div className="card-body">
+                      <div className="field-column">
+                        <b>服务地址</b>
+                        <input className="input" value={desktopBase} onChange={(e) => setDesktopBase(e.target.value)} placeholder="留空 = 同源 /write（浏览器）；桌面端默认 http://127.0.0.1:3090/write" />
+                      </div>
+                      <div className="field-column">
+                        <b>站点 basic auth（可选）</b>
+                        <div className="inline-form">
+                          <input className="input" value={desktopAuthUser} onChange={(e) => setDesktopAuthUser(e.target.value)} placeholder="用户名" autoComplete="off" />
+                          <input className="input" type="password" value={desktopAuthPass} onChange={(e) => setDesktopAuthPass(e.target.value)} placeholder={hasBasicAuth() ? '已保存，留空不修改' : '密码'} autoComplete="new-password" />
+                        </div>
+                      </div>
+                      <div className="inline-form">
+                        <button className="btn small primary" onClick={() => {
+                          setApiBase(desktopBase);
+                          if (desktopAuthUser || desktopAuthPass) setBasicAuth(desktopAuthUser, desktopAuthPass);
+                          setDesktopAuthPass('');
+                          notify('连接设置已保存（本机）');
+                        }}>保存连接设置</button>
+                        <button className="btn small" onClick={() => {
+                          setDesktopBase(''); setApiBase('');
+                          setBasicAuth('', ''); setDesktopAuthUser(''); setDesktopAuthPass('');
+                          notify('已恢复同源 / 清除本机凭据');
+                        }}>恢复同源并清除凭据</button>
+                      </div>
+                      <p className="muted smalltext">桌面客户端从本机加载界面，需要显式服务地址；basic auth 凭据只保存在本机浏览器存储里，用于跨源请求头，不写入日志。</p>
+                    </div>
+                  </section>
+                  <AiSettings />
+                  <PluginSettings
+                    plugins={plugins}
+                    errors={pluginErrors}
+                    activeTheme={settings['theme.plugin']}
+                    onReload={reloadPlugins}
+                    onUseTheme={(id) => { void updateSetting('theme.plugin', id); }}
+                  />
                 </aside>
               </div>
             </div>
@@ -1560,9 +1662,9 @@ export default function App() {
                   <div className="card-head"><h3>导出作品</h3><small>{currentBook ? `${currentBook.title} · 正文 ${bookBodyWords.toLocaleString('zh-CN')} 字 · 大纲 ${bookOutlineWords.toLocaleString('zh-CN')} 字` : '未选择作品'}</small></div>
                   <div className="card-body">
                     <div className="format-seg">
-                      {(['txt', 'md', 'epub', 'docx', 'pdf'] as const).map((f) => (
+                      {(['txt', 'md', 'epub', 'docx', 'pdf', 'html'] as const).map((f) => (
                         <button key={f} className={exportFormat === f ? 'on' : ''} onClick={() => setExportFormat(f)}>
-                          <b>{f.toUpperCase()}</b><small>{f === 'txt' ? '离线可用 · 逐字节稳定' : f === 'md' ? 'Markdown · 标题层级' : f === 'epub' ? 'EPUB 3 · 阅读器可开' : f === 'docx' ? 'WPS / Word 可开' : 'A4 · 内嵌 Noto 中文字体'}</small>
+                          <b>{f.toUpperCase()}</b><small>{f === 'txt' ? '离线可用 · 逐字节稳定' : f === 'md' ? 'Markdown · 标题层级' : f === 'epub' ? 'EPUB 3 · 阅读器可开' : f === 'docx' ? 'WPS / Word 可开' : f === 'html' ? '图文 HTML · 单文件内嵌图片' : 'A4 · 内嵌 Noto 中文字体'}</small>
                         </button>
                       ))}
                     </div>
@@ -1583,6 +1685,19 @@ export default function App() {
                     </div>
                     <button className="btn primary block" onClick={() => { void doExport(); }} disabled={!currentBook || exportBusy}>{exportBusy ? '导出中…' : `导出 ${exportFormat.toUpperCase()}`}</button>
                     <p className="muted smalltext" style={{ marginTop: 8 }}>文件名：{currentBook ? `${safeFilename(currentBook.title)}_${exportFormat.toUpperCase()}_${stampNow()}.${exportFormat}` : '—'}（时间取导出时）</p>
+                    {plugins.some((p) => p.type === 'export') && (
+                      <div className="plugin-export">
+                        <div className="field-label"><b>插件导出模板</b><small>本机受信任声明式导出插件</small></div>
+                        <div className="inline-form">
+                          <select className="select" value={exportPluginId} onChange={(e) => setExportPluginId(e.target.value)}>
+                            <option value="">选择导出插件…</option>
+                            {plugins.filter((p) => p.type === 'export').map((p) => <option key={p.id} value={p.id}>{p.name}（{p.export?.format.toUpperCase()}）</option>)}
+                          </select>
+                          <button className="btn small" onClick={() => { void doPluginExport(); }} disabled={!currentBook || exportBusy || !exportPluginId}>用插件导出</button>
+                        </div>
+                        <p className="muted smalltext">插件模板由服务端按有限占位符渲染，不执行脚本、不联网拉取插件。</p>
+                      </div>
+                    )}
                   </div>
                 </section>
                 <div className="export-side">

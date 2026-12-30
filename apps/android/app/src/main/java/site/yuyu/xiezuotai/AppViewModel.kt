@@ -517,4 +517,18 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     suspend fun remoteBackupUpload(): String = withContext(Dispatchers.IO) { repo.remoteBackupUpload() }
 
     suspend fun remoteBackupDrill(): String = withContext(Dispatchers.IO) { repo.remoteBackupDrill() }
+
+    // ───────────── P2：图文预览、AI 辅助 ─────────────
+
+    suspend fun fetchRichDoc(chapterId: String) = withContext(Dispatchers.IO) { repo.fetchRichDoc(chapterId) }
+
+    suspend fun aiStatus() = withContext(Dispatchers.IO) { repo.aiStatus() }
+
+    suspend fun saveAiConfig(endpoint: String, model: String, apiKey: String) =
+        withContext(Dispatchers.IO) { repo.saveAiConfig(endpoint, model, apiKey) }
+
+    suspend fun clearAiConfig() = withContext(Dispatchers.IO) { repo.clearAiConfig() }
+
+    suspend fun aiAssist(action: String, text: String, instruction: String, context: String): String =
+        withContext(Dispatchers.IO) { repo.aiAssist(action, text, instruction, context) }
 }

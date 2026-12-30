@@ -16,7 +16,7 @@ android {
         minSdk = 26
         targetSdk = 37
         versionCode = (project.findProperty("versionCode") as String?)?.toIntOrNull() ?: 1
-        versionName = (project.findProperty("versionName") as String?) ?: "0.5.0-dev"
+        versionName = (project.findProperty("versionName") as String?) ?: "0.6.0-dev"
     }
 
     signingConfigs {

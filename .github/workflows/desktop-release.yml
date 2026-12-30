@@ -1,0 +1,70 @@
+name: Desktop Release
+
+on:
+  push:
+    tags:
+      - 'desktop-v*'
+  workflow_dispatch:
+    inputs:
+      releaseTag:
+        description: 'Release tag（如 desktop-v0.1.0）'
+        required: true
+        default: 'desktop-v0.1.0'
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+          - os: macos-latest
+            target: aarch64-apple-darwin
+          - os: macos-13
+            target: x86_64-apple-darwin
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.25.1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: apps/desktop/src-tauri -> target
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Install Linux bundle dependencies
+        if: matrix.os == 'ubuntu-22.04'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
+      - name: Generate desktop icons from source PNG
+        run: pnpm dlx @tauri-apps/cli@2 icon apps/desktop/src-tauri/icons/source.png --output apps/desktop/src-tauri/icons
+      - name: Build and attach to release
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          projectPath: apps/desktop
+          tagName: ${{ github.ref_type == 'tag' && github.ref_name || inputs.releaseTag }}
+          releaseName: 写作台桌面端 ${{ github.ref_type == 'tag' && github.ref_name || inputs.releaseTag }}
+          releaseBody: |
+            写作台桌面客户端（Tauri 2，复用 Web 端界面）。
+            安装后请在「设置 → 桌面客户端连接」填写服务地址（默认 http://127.0.0.1:3090/write）与站点 basic auth。
+            未做 Windows/macOS 代码签名，首次打开需按系统提示放行；Linux 提供 deb/AppImage。
+          releaseDraft: false
+          prerelease: true
+          args: --target ${{ matrix.target }}

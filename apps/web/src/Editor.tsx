@@ -4,6 +4,8 @@ import { Decoration, type DecorationSet, EditorView, ViewPlugin, keymap, type Vi
 import { defaultKeymap, history, historyKeymap, undo, redo } from '@codemirror/commands';
 import type { AppSettings, Chapter } from './types';
 import { countWords, formatText } from './shared';
+import RichEditor from './RichEditor';
+import AiAssistModal from './AiModal';
 
 interface EditorProps {
   chapter: Chapter;
@@ -115,6 +117,8 @@ export default function Editor({
   const wordUpdateTimer = useRef<number | null>(null);
   const [formatPreview, setFormatPreview] = useState<{ before: string; after: string } | null>(null);
   const [formatBusy, setFormatBusy] = useState(false);
+  const [richMode, setRichMode] = useState(false);
+  const [aiOpen, setAiOpen] = useState(false);
   const [notice, setNotice] = useState('');
   const noticeTimer = useRef<number | null>(null);
 
@@ -382,6 +386,41 @@ export default function Editor({
     view.focus();
   };
 
+  const getAiContext = () => {
+    const view = viewRef.current;
+    if (!view) return { full: chapter.content, selection: '', chapterTitle: chapter.title, bookTitle: '' };
+    const sel = view.state.selection.main;
+    return {
+      full: view.state.doc.toString(),
+      selection: sel.empty ? '' : view.state.sliceDoc(sel.from, sel.to),
+      chapterTitle: chapter.title,
+      bookTitle: '',
+    };
+  };
+  const aiInsert = (text: string) => {
+    const view = viewRef.current;
+    if (!view) return;
+    const sel = view.state.selection.main;
+    view.dispatch({
+      changes: { from: sel.from, to: sel.from, insert: text },
+      selection: { anchor: sel.from + text.length },
+      userEvent: 'input.ai',
+    });
+    view.focus();
+  };
+  const aiReplaceSelection = (text: string) => {
+    const view = viewRef.current;
+    if (!view) return;
+    const sel = view.state.selection.main;
+    if (sel.empty) return;
+    view.dispatch({
+      changes: { from: sel.from, to: sel.to, insert: text },
+      selection: { anchor: sel.from + text.length },
+      userEvent: 'input.ai',
+    });
+    view.focus();
+  };
+
   const changedSegmentCount = formatPreview
     ? formatPreview.before.split('\n').filter((l, i) => ((formatPreview.after.split('\n')[i] ?? '') !== l)).length
     : 0;
@@ -393,6 +432,8 @@ export default function Editor({
         <span className="grow" />
         <button className="btn small" onClick={() => { setSearchOpen((v) => !v); if (!searchOpen) window.setTimeout(() => document.getElementById('find-input')?.focus(), 30); }}>查找替换</button>
         <button className="btn small" onClick={openFormatPreview}>一键排版</button>
+        <button className={`btn small ${richMode ? 'primary' : ''}`} onClick={() => setRichMode((v) => !v)}>{richMode ? '返回纯文本' : '图文排版'}</button>
+        <button className="btn small" onClick={() => setAiOpen(true)}>AI 辅助</button>
         <button className="btn small" onClick={() => { const v = viewRef.current; if (v) onManualSnapshot(v.state.doc.toString()); }}>保存历史版本</button>
         <button className="btn small" onClick={() => { focusEditor(); }}>继续写</button>
       </div>
@@ -415,9 +456,15 @@ export default function Editor({
         </div>
       )}
       {notice && <div className="editor-notice">{notice}</div>}
-      <div className="cm-host">
+      <div className="cm-host" style={richMode ? { display: 'none' } : undefined}>
         <div ref={hostRef} className="cm-mount" />
       </div>
+      {richMode && (
+        <RichEditor
+          chapter={chapter}
+          onWritePlainText={(text) => { onChangeRef.current(text); syncWordCount(text); }}
+        />
+      )}
       <div className="editor-statusbar">
         <span>本章 <b>{chapterWords.toLocaleString('zh-CN')}</b> 字</span>
         <span>全书正文 <b>{bookWordCount.toLocaleString('zh-CN')}</b> 字</span>
@@ -468,6 +515,14 @@ export default function Editor({
             </div>
           </div>
         </div>
+      )}
+      {aiOpen && (
+        <AiAssistModal
+          onClose={() => setAiOpen(false)}
+          getContext={getAiContext}
+          onInsert={aiInsert}
+          onReplaceSelection={aiReplaceSelection}
+        />
       )}
     </div>
   );

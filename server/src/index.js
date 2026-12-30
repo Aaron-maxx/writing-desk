@@ -10,9 +10,10 @@ const PORT = Number(process.env.WRITE_PORT || 3090);
 const DB_PATH = process.env.WRITE_DB_PATH || path.resolve(__dirname, '../data/write.db');
 const BACKUP_DIR = process.env.WRITE_BACKUP_DIR || '/root/backups/写作台';
 const WEB_DIR = process.env.WRITE_WEB_DIR || path.resolve(__dirname, '../../apps/web/dist');
+const DATA_DIR = process.env.WRITE_DATA_DIR || path.dirname(DB_PATH);
 
 const db = openDb(DB_PATH);
-const app = await buildApp({ db, webDir: WEB_DIR, backupDir: BACKUP_DIR });
+const app = await buildApp({ db, webDir: WEB_DIR, backupDir: BACKUP_DIR, dataDir: DATA_DIR });
 
 let closing = false;
 async function shutdown(signal) {

@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "id": "export-html-simple",
+  "name": "简单 HTML 导出",
+  "version": "1.0.0",
+  "type": "export",
+  "description": "示例导出插件：生成带标题与简介的简单 HTML（纯文本正文）。",
+  "export": {
+    "format": "html",
+    "template": "<!DOCTYPE html>\n<html lang=\"zh-CN\"><head><meta charset=\"utf-8\"><title>{{title}}</title></head><body>\n<h1>{{title}}</h1>\n<p>作者：{{author}}</p>\n<p>{{intro}}</p>\n<hr>\n<pre>{{body}}</pre>\n</body></html>\n"
+  }
+}

@@ -59,7 +59,7 @@ test('完整 API：同步、导出、冲突、幂等、备份、权限边界', a
   const health = await j('GET', '/health');
   assert.equal(health.status, 200);
   assert.equal(health.data.ok, true);
-  assert.equal(health.data.version, '0.1.0');
+  assert.equal(health.data.version, '0.2.0');
 
   // 初始设置同步
   const initialPull = await pull(0);

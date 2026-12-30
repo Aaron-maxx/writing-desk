@@ -1,0 +1,10 @@
+{
+  "name": "@writing-desk/desktop",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "pnpm --filter @writing-desk/web build",
+    "tauri": "tauri"
+  }
+}

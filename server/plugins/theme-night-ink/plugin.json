@@ -1,0 +1,27 @@
+{
+  "schemaVersion": 1,
+  "id": "theme-night-ink",
+  "name": "夜墨",
+  "version": "1.0.0",
+  "type": "theme",
+  "description": "内置主题：深蓝墨色夜间主题，降低亮度。",
+  "theme": {
+    "tokens": {
+      "bg": "#12161c",
+      "surface": "#1b222b",
+      "surface2": "#232c37",
+      "ink": "#e6e1d6",
+      "ink2": "#aab2bd",
+      "ink3": "#7c8794",
+      "line": "#2c3743",
+      "line2": "#3a4857",
+      "accent": "#7fb2d8",
+      "accent-ink": "#a8cdea",
+      "accent-soft": "#22374a",
+      "warn": "#e0ad63",
+      "warn-soft": "#3a2f1f",
+      "danger": "#e28e7f",
+      "danger-soft": "#3c2724"
+    }
+  }
+}
