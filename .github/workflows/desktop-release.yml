@@ -9,7 +9,7 @@ on:
       releaseTag:
         description: 'Release tag（如 desktop-v0.1.0）'
         required: true
-        default: 'desktop-v0.1.2'
+        default: 'desktop-v0.1.3'
 
 permissions:
   contents: write
@@ -24,7 +24,7 @@ jobs:
             target: x86_64-unknown-linux-gnu
           - os: windows-latest
             target: x86_64-pc-windows-msvc
-          - os: macos-latest
+          - os: macos-15
             target: aarch64-apple-darwin
           - os: macos-15-intel
             target: x86_64-apple-darwin
